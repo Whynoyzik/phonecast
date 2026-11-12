@@ -23,3 +23,5 @@ windows/PhoneCast.ini
 
 # Исходники UxPlay (отдельный git-репозиторий, наши правки — в windows/uxplay-phonecast.patch)
 third_party/
+windows/PhoneCastAndroid.exe
+windows/miracast.log

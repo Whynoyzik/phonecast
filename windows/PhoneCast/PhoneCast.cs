@@ -94,10 +94,21 @@ namespace PhoneCast
 
     class MainForm : Form
     {
-        const string UxplayPath = @"C:\msys64\ucrt64\bin\uxplay.exe";
+        // UxPlay ищем сначала в папке runtime рядом с программой (переносимая сборка),
+        // затем в установленном MSYS2 (сборка для разработки).
+        const string DevUxplayPath = @"C:\msys64\ucrt64\bin\uxplay.exe";
+        readonly string runtimeDir;
+        readonly string UxplayPath;
         // Окно, которое создаёт видеовывод UxPlay (d3d11videosink): заголовок, класс, процесс.
         const string ObsWindow = "Direct3D11 renderer:GSTD3D11:uxplay.exe";
         const string ObsSourceName = "PhoneCast";
+
+        // Android: встроенный в Windows приёмник Miracast «Беспроводной дисплей».
+        const string MiracastAppId = @"shell:AppsFolder\Microsoft.PPIProjection_cw5n1h2txyewy!Microsoft.PPIProjection";
+        const string MiracastPackageDir = @"C:\Windows\SystemApps\Microsoft.PPIProjection_cw5n1h2txyewy";
+        const string ObsAndroidSourceName = "PhoneCast Android";
+        // Запасное имя окна; обычно точное имя берётся из списка окон самого OBS.
+        const string ObsAndroidWindow = "Беспроводной дисплей:ApplicationFrameWindow:ApplicationFrameHost.exe";
 
         static readonly string[] ModeNames = {
             "Максимум качества (HEVC, родное разрешение)",
@@ -119,17 +130,26 @@ namespace PhoneCast
 
         Label status, detail;
         ComboBox mode;
-        Button btnObs, btnRestart, btnLog;
+        Button btnObs, btnRestart, btnLog, btnAndroid, btnAndroidObs;
         NotifyIcon tray;
 
         public MainForm()
         {
+            runtimeDir = Path.Combine(dir, "runtime");
+            string bundled = Path.Combine(runtimeDir, @"bin\uxplay.exe");
+            if (File.Exists(bundled)) UxplayPath = bundled;
+            else { UxplayPath = DevUxplayPath; runtimeDir = null; }
+
             Text = "PhoneCast";
             Font = new Font("Segoe UI", 9.5f);
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             AutoScaleMode = AutoScaleMode.Dpi;
+#if IOS_ONLY
             ClientSize = new Size(440, 232);
+#else
+            ClientSize = new Size(440, 372);
+#endif
             StartPosition = FormStartPosition.CenterScreen;
             Icon = SystemIcons.Application;
 
@@ -151,9 +171,9 @@ namespace PhoneCast
             mode.SelectedIndexChanged += delegate { SaveMode(); StartUxplay(); };
 
             btnObs = new Button();
-            btnObs.Text = "Добавить в OBS";
+            btnObs.Text = "Добавить iPhone в OBS";
             btnObs.SetBounds(16, 140, 408, 36);
-            btnObs.Click += delegate { AddToObsClicked(); };
+            btnObs.Click += delegate { AddToObsClicked(btnObs, false); };
 
             btnRestart = new Button();
             btnRestart.Text = "Перезапустить";
@@ -165,7 +185,33 @@ namespace PhoneCast
             btnLog.SetBounds(224, 186, 200, 30);
             btnLog.Click += delegate { OpenLog(); };
 
+            Label line = new Label();
+            line.BorderStyle = BorderStyle.Fixed3D;
+            line.SetBounds(16, 230, 408, 2);
+
+            Label androidTitle = new Label();
+            androidTitle.Text = "Android";
+            androidTitle.Font = new Font("Segoe UI Semibold", 13f);
+            androidTitle.SetBounds(16, 240, 408, 30);
+            Label androidHint = new Label();
+            androidHint.ForeColor = SystemColors.GrayText;
+            androidHint.Text = "Откройте приёмник, затем на телефоне в шторке: «Трансляция» или Smart View → этот компьютер.";
+            androidHint.SetBounds(17, 272, 408, 40);
+
+            btnAndroid = new Button();
+            btnAndroid.Text = "Открыть приёмник Android";
+            btnAndroid.SetBounds(16, 322, 200, 36);
+            btnAndroid.Click += delegate { OpenMiracastReceiver(); };
+
+            btnAndroidObs = new Button();
+            btnAndroidObs.Text = "Добавить Android в OBS";
+            btnAndroidObs.SetBounds(224, 322, 200, 36);
+            btnAndroidObs.Click += delegate { AddToObsClicked(btnAndroidObs, true); };
+
             Controls.AddRange(new Control[] { status, detail, modeLabel, mode, btnObs, btnRestart, btnLog });
+#if !IOS_ONLY
+            Controls.AddRange(new Control[] { line, androidTitle, androidHint, btnAndroid, btnAndroidObs });
+#endif
 
             ContextMenuStrip menu = new ContextMenuStrip();
             menu.Items.Add("Открыть PhoneCast", null, delegate { RestoreFromTray(); });
@@ -288,6 +334,18 @@ namespace PhoneCast
             // Видео показывать сразу, не отбрасывая опоздавшие кадры (иначе FPS проседает при неровной сети);
             // звук при этом остаётся выровненным по меткам времени. Требует uxplay с патчем PhoneCast.
             psi.EnvironmentVariables["PHONECAST_VIDEO_NOSYNC"] = "1";
+            if (runtimeDir != null)
+            {
+                // Переносимая сборка: GStreamer берёт плагины только из своей папки и не трогает систему.
+                string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PhoneCast");
+                try { Directory.CreateDirectory(data); } catch { }
+                psi.EnvironmentVariables["GST_PLUGIN_SYSTEM_PATH_1_0"] = Path.Combine(runtimeDir, @"lib\gstreamer-1.0");
+                psi.EnvironmentVariables["GST_PLUGIN_PATH_1_0"] = "";
+                psi.EnvironmentVariables["GST_PLUGIN_PATH"] = "";
+                psi.EnvironmentVariables["GST_PLUGIN_SCANNER_1_0"] = Path.Combine(runtimeDir, @"libexec\gstreamer-1.0\gst-plugin-scanner.exe");
+                psi.EnvironmentVariables["GST_REGISTRY_1_0"] = Path.Combine(data, "gst-registry.bin");
+                psi.EnvironmentVariables["PATH"] = Path.Combine(runtimeDir, "bin") + ";" + Environment.GetEnvironmentVariable("PATH");
+            }
 
             Process p = new Process();
             p.StartInfo = psi;
@@ -383,18 +441,52 @@ namespace PhoneCast
             if (File.Exists(path)) Process.Start("notepad.exe", "\"" + path + "\"");
         }
 
+        // ---------- Android (Miracast) ----------
+
+        /// <summary>Открывает приёмник «Беспроводной дисплей»; пока он открыт, компьютер виден телефонам.</summary>
+        bool OpenMiracastReceiver()
+        {
+            if (!Directory.Exists(MiracastPackageDir))
+            {
+                MessageBox.Show(this,
+                    "В Windows не установлен компонент «Беспроводной дисплей».\n\n"
+                    + "Параметры → Система → Дополнительные компоненты → «Просмотр функций» →\n"
+                    + "«Беспроводной дисплей» → Установить. Затем нажмите кнопку ещё раз.",
+                    "PhoneCast и Android", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+            try
+            {
+                Process.Start("explorer.exe", MiracastAppId);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Не удалось открыть приёмник:\n" + ex.Message, "PhoneCast и Android");
+                return false;
+            }
+        }
+
         // ---------- OBS ----------
 
-        async void AddToObsClicked()
+        async void AddToObsClicked(Button button, bool android)
         {
-            btnObs.Enabled = false;
-            string oldText = btnObs.Text;
-            btnObs.Text = "Подключаюсь к OBS…";
+            // OBS видит окно приёмника, только когда оно открыто.
+            if (android && Process.GetProcessesByName("Receiver").Length == 0)
+            {
+                if (!OpenMiracastReceiver()) return;
+                await Task.Delay(2500);
+            }
+            button.Enabled = false;
+            string oldText = button.Text;
+            button.Text = "Подключаюсь к OBS…";
             string message;
             bool ok = false;
             try
             {
-                message = await Task.Run(() => ObsClient.AddSource(ObsSourceName, ObsWindow));
+                message = android
+                    ? await Task.Run(() => ObsClient.AddSource(ObsAndroidSourceName, ObsAndroidWindow, true))
+                    : await Task.Run(() => ObsClient.AddSource(ObsSourceName, ObsWindow, false));
                 ok = true;
             }
             catch (ObsUnavailableException)
@@ -403,16 +495,18 @@ namespace PhoneCast
                     + "Чтобы PhoneCast добавил источник сам (нужно один раз):\n"
                     + "1. Запустите OBS.\n"
                     + "2. Сервис → Настройки сервера WebSocket → «Включить сервер WebSocket» → ОК.\n"
-                    + "3. Нажмите «Добавить в OBS» ещё раз.\n\n"
+                    + "3. Нажмите кнопку ещё раз.\n\n"
                     + "Либо вручную: Источники → «+» → Захват окна → окно\n"
-                    + "«[uxplay.exe]: Direct3D11 renderer» (оно появляется после подключения iPhone).";
+                    + (android
+                        ? "«Беспроводной дисплей» (приёмник должен быть открыт)."
+                        : "«[uxplay.exe]: Direct3D11 renderer» (оно появляется после подключения iPhone).");
             }
             catch (Exception ex)
             {
                 message = "OBS ответил ошибкой:\n" + ex.Message;
             }
-            btnObs.Text = oldText;
-            btnObs.Enabled = true;
+            button.Text = oldText;
+            button.Enabled = true;
             MessageBox.Show(this, message, "PhoneCast и OBS", MessageBoxButtons.OK, ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
         }
     }
@@ -424,7 +518,8 @@ namespace PhoneCast
     {
         static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
 
-        public static string AddSource(string name, string window)
+        /// <param name="android">true: окно приёмника Miracast (UWP), его точное имя берётся из списка окон OBS.</param>
+        public static string AddSource(string name, string window, bool android)
         {
             int port = 4455;
             string password = "";
@@ -478,7 +573,7 @@ namespace PhoneCast
 
                 Dictionary<string, object> settings = new Dictionary<string, object>();
                 settings["window"] = window;
-                settings["priority"] = 2;        // искать окно по имени процесса
+                settings["priority"] = android ? 1 : 2; // искать окно по заголовку (Android) или по процессу (iPhone)
                 settings["method"] = 2;          // Windows Graphics Capture: видит окно, даже если оно перекрыто
                 settings["cursor"] = false;
                 settings["client_area"] = true;  // без рамки и заголовка
@@ -498,6 +593,7 @@ namespace PhoneCast
                     data["inputName"] = name;
                     data["inputSettings"] = settings;
                     Request(ws, "SetInputSettings", data);
+                    if (android) PickMiracastWindow(ws, name);
                     return "Источник «" + name + "» уже есть в OBS — его настройки обновлены.";
                 }
                 string scene = Convert.ToString(Request(ws, "GetCurrentProgramScene", null)["currentProgramSceneName"]);
@@ -506,9 +602,46 @@ namespace PhoneCast
                 data["inputKind"] = "window_capture";
                 data["inputSettings"] = settings;
                 Request(ws, "CreateInput", data);
+                if (android)
+                {
+                    bool found = PickMiracastWindow(ws, name);
+                    return "Источник «" + name + "» добавлен в сцену «" + scene + "».\n\n"
+                        + (found ? "" : "OBS пока не видит окно «Беспроводной дисплей» — откройте приёмник и нажмите кнопку ещё раз.\n\n")
+                        + "Картинка телефона появится после подключения с Android.";
+                }
                 return "Источник «" + name + "» добавлен в сцену «" + scene + "».\n\n"
                     + "Картинка появится, когда iPhone подключён. Звук телефона идёт этим же источником.";
             }
+        }
+
+        /// <summary>Находит окно приёмника Miracast в списке окон, который видит сам OBS, и назначает его источнику.</summary>
+        static bool PickMiracastWindow(ClientWebSocket ws, string name)
+        {
+            Dictionary<string, object> q = new Dictionary<string, object>();
+            q["inputName"] = name;
+            q["propertyName"] = "window";
+            Dictionary<string, object> r = Request(ws, "GetInputPropertiesListPropertyItems", q);
+            string best = null;
+            foreach (object o in (IEnumerable)r["propertyItems"])
+            {
+                string value = Convert.ToString(((Dictionary<string, object>)o)["itemValue"]);
+                if (value.IndexOf(":ApplicationFrameWindow:", StringComparison.Ordinal) < 0) continue;
+                if (value.EndsWith(":Receiver.exe", StringComparison.OrdinalIgnoreCase)
+                    || value.StartsWith("Беспроводной дисплей:", StringComparison.Ordinal)
+                    || value.StartsWith("Wireless Display:", StringComparison.Ordinal))
+                {
+                    best = value;
+                    break;
+                }
+            }
+            if (best == null) return false;
+            Dictionary<string, object> s = new Dictionary<string, object>();
+            s["window"] = best;
+            Dictionary<string, object> d = new Dictionary<string, object>();
+            d["inputName"] = name;
+            d["inputSettings"] = s;
+            Request(ws, "SetInputSettings", d);
+            return true;
         }
 
         static string Sha256Base64(string s)

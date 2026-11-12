@@ -17,12 +17,37 @@
 
 Окно с картинкой нельзя сворачивать (перекрывать другими окнами можно).
 
+**Android (без приложения и без настройки телефона)**
+
+Используется Miracast и встроенный в Windows приёмник «Беспроводной дисплей»
+(один раз установить: Параметры → Система → Дополнительные компоненты → «Беспроводной дисплей»).
+
+1. В PhoneCast нажать «Открыть приёмник Android».
+2. На телефоне в шторке: «Трансляция» / Smart View → выбрать этот компьютер.
+3. «Добавить Android в OBS» — создаст источник «PhoneCast Android».
+
+Работает не на всех телефонах (на Pixel и части чистого Android Miracast нет);
+задержка и качество ниже, чем у AirPlay. С реальным телефоном пока не проверено.
+
 **Что нужно на ПК**
 
 - MSYS2 в `C:\msys64` с GStreamer (`gstreamer`, `gst-plugins-base/good/bad`, `gst-libav`, `libplist`, `cmake`, `gcc`, `ninja`).
 - UxPlay 1.74, собранный с `windows/uxplay-phonecast.patch` и установленный в `C:\msys64\ucrt64\bin\uxplay.exe`.
   Патч: объявление в сети только через Ethernet/Wi‑Fi (иначе мешает VPN) и восстановление после блокировки экрана.
 - Сборка самого приложения: `windows\build.cmd` (штатный компилятор C# из Windows).
+
+**Переносимая сборка для передачи другим (только iPhone)**
+
+Архив `dist/PhoneCast-iOS-<версия>.zip` — программа, UxPlay и все библиотеки GStreamer;
+на чужом компьютере MSYS2 не нужен. Сборка:
+
+1. `MSYSTEM=UCRT64 C:/msys64/usr/bin/bash.exe -lc "cd ./PhoneCast/windows && bash make-package.sh"` —
+   собирает папку `dist/PhoneCast` (UxPlay, плагины и их DLL, инструкция, лицензии).
+2. Собрать в неё программу без раздела Android: `csc ... /define:IOS_ONLY /out:dist/PhoneCast/PhoneCast.exe`
+   (те же параметры, что в `windows/build.cmd`).
+3. Упаковать папку `dist/PhoneCast` в zip.
+
+Программа сама находит UxPlay в папке `runtime` рядом с собой, а если её нет — в `C:/msys64`.
 
 **Файлы**
 

@@ -105,7 +105,9 @@ namespace PhoneCast
         };
         static readonly string[] ModeArgs = {
             "-h265 -s 2532x2532@60",
-            "-s 1920x1080@60"
+            // compliance=flexible: декодер H.264 отдаёт кадр сразу, не придерживая его в буфере
+            // переупорядочивания (иначе картинка отстаёт до секунды).
+            "-s 1920x1080@60 -vd \"d3d11h264dec compliance=flexible\""
         };
 
         readonly string dir = AppDomain.CurrentDomain.BaseDirectory;

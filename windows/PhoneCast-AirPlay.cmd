@@ -21,7 +21,7 @@ set "PHONECAST_VIDEO_NOSYNC=1"
 
 set "MODE=-h265 -s 2532x2532@60"
 if /i "%~1"=="h264" (
-  set "MODE=-s 1920x1080@60"
+  set MODE=-s 1920x1080@60 -vd "d3d11h264dec compliance=flexible"
   shift
 )
 

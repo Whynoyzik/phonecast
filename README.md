@@ -111,3 +111,6 @@ IP-адрес компьютера для ввода в телефоне: ком
 | `ios/Shared/` | Настройки, отправка по сети, связь приложения с расширением |
 | `ios/project.yml` | Описание проекта для XcodeGen |
 | `android/app/src/main/java/com/vibe/phonecast/` | Android-приложение |
+| `windows/` | Приложение PhoneCast для Windows (AirPlay), настройки и патч UxPlay |
+| `third_party/uxplay/` | Исходники UxPlay с применённым патчем (не в git; сборка: `cmake .. -G Ninja && ninja` в `build/` из терминала MSYS2 UCRT64) |
+| `dist/` | Собранные артефакты (не в git) |

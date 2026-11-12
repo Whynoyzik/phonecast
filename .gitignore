@@ -14,3 +14,9 @@ ios/Payload/
 ios/*.ipa
 ios/App/Info.plist
 ios/Broadcast/Info.plist
+
+dist/
+
+windows/uxplay*.log
+windows/PhoneCast.exe
+windows/PhoneCast.ini

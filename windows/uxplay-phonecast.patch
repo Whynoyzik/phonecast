@@ -1,0 +1,90 @@
+diff --git a/lib/mdnsd/mdnsd.c b/lib/mdnsd/mdnsd.c
+index 97a1ba6..2820b6d 100644
+--- a/lib/mdnsd/mdnsd.c
++++ b/lib/mdnsd/mdnsd.c
+@@ -372,7 +372,8 @@ static uint32_t mdns_get_default_ipv4(void)
+         while (pCurr) {
+             // Precise target filters to bypass the Hyper-V virtual adapter loopback capture
+             if (pCurr->OperStatus == IfOperStatusUp && 
+-                pCurr->IfType != IF_TYPE_SOFTWARE_LOOPBACK &&
++                /* PhoneCast patch: only real Ethernet (6) / Wi-Fi (71) adapters, skip VPN tunnels (wintun/sing-tun) */
++                (pCurr->IfType == 6 || pCurr->IfType == 71) &&
+                 pCurr->FirstGatewayAddress != NULL && 
+                 wcsstr(pCurr->Description, L"Hyper-V") == NULL &&
+                 wcsstr(pCurr->Description, L"Virtual") == NULL &&
+diff --git a/renderers/video_renderer.c b/renderers/video_renderer.c
+index b6c1f1c..75c3cab 100644
+--- a/renderers/video_renderer.c
++++ b/renderers/video_renderer.c
+@@ -402,7 +402,9 @@ void video_renderer_init(logger_t *render_logger, const char *server_name, video
+                 g_string_append(launch, "_");
+                 g_string_append(launch, renderer_type[i]->codec);
+                 g_string_append(launch, videosink_options);
+-                if (video_sync && !jpeg_pipeline) {
++                /* PhoneCast patch: with PHONECAST_VIDEO_NOSYNC set, every video frame is shown as soon as it is
++                 * decoded (late frames are not dropped), while audio is still rendered using timestamps */
++                if (video_sync && !jpeg_pipeline && !getenv("PHONECAST_VIDEO_NOSYNC")) {
+                     g_string_append(launch, " sync=true");
+                     sync = true;
+                 } else {
+diff --git a/uxplay.cpp b/uxplay.cpp
+index 5ad4e39..2b70956 100644
+--- a/uxplay.cpp
++++ b/uxplay.cpp
+@@ -2784,6 +2784,29 @@ extern "C" void report_client_request(void *cls, char *deviceid, char * model, c
+     }
+ }
+ 
++/* PhoneCast patch: if stream timestamps jump (e.g. after the iPhone is locked and unlocked),
++ * re-anchor them to the real arrival time, so that synchronized rendering does not drop everything */
++static int64_t pc_corr[2] = {0, 0};
++static int64_t pc_base[2] = {0, 0};
++static bool pc_set[2] = {false, false};
++static void pc_reset(void) {
++    pc_corr[0] = pc_corr[1] = 0;
++    pc_set[0] = pc_set[1] = false;
++}
++static uint64_t pc_fix_timestamp(int i, uint64_t mapped) {
++    const int64_t limit = 250000000LL;   /* 250 msec */
++    int64_t d = (int64_t) get_local_time() - ((int64_t) mapped + pc_corr[i]);
++    if (!pc_set[i]) {
++        pc_base[i] = d;
++        pc_set[i] = true;
++    } else if (d - pc_base[i] > limit || d - pc_base[i] < -limit) {
++        LOGI("PhoneCast: %s timestamps jumped by %8.3f secs, re-anchoring", i ? "video" : "audio",
++             (double) (d - pc_base[i]) / 1000000000.0);
++        pc_corr[i] += d - pc_base[i];
++    }
++    return (uint64_t) ((int64_t) mapped + pc_corr[i]);
++}
++
+ extern "C" void audio_process (void *cls, raop_ntp_t *ntp, audio_decode_struct *data) {
+     if (dump_audio) {
+         dump_audio_to_file(data->data, data->data_len, (data->data)[0] & 0xf0);
+@@ -2795,8 +2818,10 @@ extern "C" void audio_process (void *cls, raop_ntp_t *ntp, audio_decode_struct *
+         if (!remote_clock_offset) {
+             uint64_t local_time = (data->ntp_time_local ? data->ntp_time_local : get_local_time());
+             remote_clock_offset = local_time - data->ntp_time_remote;
++            pc_reset();
+         }
+         data->ntp_time_remote = data->ntp_time_remote + remote_clock_offset;
++        data->ntp_time_remote = pc_fix_timestamp(0, data->ntp_time_remote);
+         switch (data->ct) {
+         case 2:
+             /* for progress monitor (ALAC audio only) */
+@@ -2830,11 +2855,15 @@ extern "C" void video_process (void *cls, raop_ntp_t *ntp, video_decode_struct *
+         if (!remote_clock_offset) {
+             uint64_t local_time = (data->ntp_time_local ? data->ntp_time_local : get_local_time());
+             remote_clock_offset = local_time - data->ntp_time_remote;
++            pc_reset();
+         }
+         int count = 0;
+         uint64_t pts_mismatch = 0;
+         do {
+             data->ntp_time_remote = data->ntp_time_remote + remote_clock_offset;
++            if (count == 0) {
++                data->ntp_time_remote = pc_fix_timestamp(1, data->ntp_time_remote);
++            }
+             pts_mismatch = video_renderer_render_buffer(data->data, &(data->data_len), &(data->nal_count), &(data->ntp_time_remote));
+             if (pts_mismatch) {
+                 LOGI("adjust timestamps by %8.6f secs", (double) pts_mismatch / SECOND_IN_NSECS);

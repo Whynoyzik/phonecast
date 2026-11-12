@@ -2,6 +2,37 @@
 
 Передача экрана телефона на ПК с Windows для OBS по Wi‑Fi.
 
+## iPhone без приложения на телефоне (AirPlay) — основной способ
+
+Папка `windows/`: приложение **PhoneCast** для Windows — оболочка над AirPlay‑приёмником
+[UxPlay](https://github.com/FDH2/UxPlay) (GPL‑3). На iPhone ничего ставить не нужно.
+
+**Использование**
+
+1. Запустить `windows/PhoneCast.exe` (ярлык «PhoneCast» на рабочем столе).
+2. На iPhone: Пункт управления → «Повтор экрана» → PhoneCast. Появится окно с картинкой.
+3. В OBS один раз: «Сервис → Настройки сервера WebSocket → Включить сервер WebSocket»,
+   затем в PhoneCast нажать «Добавить в OBS» — источник «PhoneCast» (картинка и звук) создастся сам.
+   Вручную: Источники → «+» → Захват окна → `[uxplay.exe]: Direct3D11 renderer`.
+
+Окно с картинкой нельзя сворачивать (перекрывать другими окнами можно).
+
+**Что нужно на ПК**
+
+- MSYS2 в `C:\msys64` с GStreamer (`gstreamer`, `gst-plugins-base/good/bad`, `gst-libav`, `libplist`, `cmake`, `gcc`, `ninja`).
+- UxPlay 1.74, собранный с `windows/uxplay-phonecast.patch` и установленный в `C:\msys64\ucrt64\bin\uxplay.exe`.
+  Патч: объявление в сети только через Ethernet/Wi‑Fi (иначе мешает VPN) и восстановление после блокировки экрана.
+- Сборка самого приложения: `windows\build.cmd` (штатный компилятор C# из Windows).
+
+**Файлы**
+
+| Файл | Назначение |
+|---|---|
+| `windows/PhoneCast/PhoneCast.cs` | исходник приложения |
+| `windows/uxplayrc` | настройки UxPlay: имя, 60 к/с, постоянные порты, синхронизация звука |
+| `windows/PhoneCast-AirPlay.cmd` | запуск UxPlay в консоли, для диагностики |
+| `windows/uxplay.log` | лог последнего запуска |
+
 ## Состояние
 
 | Часть | Состояние |

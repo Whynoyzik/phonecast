@@ -1,0 +1,16 @@
+# Android
+android/.gradle/
+android/.idea/
+android/build/
+android/app/build/
+android/local.properties
+android/.kotlin/
+*.iml
+
+# iOS (проект Xcode и Info.plist создаются при сборке из project.yml)
+ios/PhoneCast.xcodeproj/
+ios/build/
+ios/Payload/
+ios/*.ipa
+ios/App/Info.plist
+ios/Broadcast/Info.plist

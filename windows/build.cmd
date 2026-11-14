@@ -10,5 +10,6 @@ if not exist "%CSC%" (
 "%CSC%" /nologo /codepage:65001 /target:winexe /optimize+ /platform:x64 ^
   /out:"%~dp0PhoneCast.exe" ^
   /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll ^
-  "%~dp0PhoneCast\PhoneCast.cs"
+  /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll ^
+  "%~dp0PhoneCast\*.cs"
 exit /b %errorlevel%

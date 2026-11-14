@@ -22,8 +22,52 @@ namespace PhoneCast
     static class Program
     {
         [STAThread]
-        static void Main()
+        static void Main(string[] args)
         {
+            // Служебный режим для проверки генератора QR: PhoneCast.exe --qr "текст" файл.png
+            if (args.Length == 3 && args[0] == "--qr")
+            {
+                using (System.Drawing.Bitmap b = Qr.Render(args[1], 8)) b.Save(args[2], System.Drawing.Imaging.ImageFormat.Png);
+                return;
+            }
+            // Служебная самопроверка без окна: PhoneCast.exe --selftest файл.txt
+            if (args.Length == 2 && args[0] == "--selftest")
+            {
+                System.Text.StringBuilder sb = new System.Text.StringBuilder();
+                try
+                {
+                    bool found = Scrcpy.Locate(AppDomain.CurrentDomain.BaseDirectory);
+                    sb.AppendLine("scrcpy: " + (found ? Scrcpy.Dir + " v" + Scrcpy.Version : "не найден"));
+                    if (found)
+                    {
+                        sb.AppendLine("adb devices: " + Adb.Devices().Count);
+                        sb.AppendLine("adb mdns services: " + Adb.Services().Count);
+                    }
+                    ScrcpyRelease r = ScrcpyUpdater.Latest();
+                    sb.AppendLine("latest: " + r.Version + " " + r.ZipName + " " + r.Size + " " + r.ZipUrl);
+                    if (args[1].EndsWith(".install.txt")) { ScrcpyUpdater.Install(r); Scrcpy.Locate(AppDomain.CurrentDomain.BaseDirectory); sb.AppendLine("installed -> " + Scrcpy.Dir + " v" + Scrcpy.Version); }
+                }
+                catch (Exception ex) { sb.AppendLine("ERROR: " + ex); }
+                System.IO.File.WriteAllText(args[1], sb.ToString());
+                return;
+            }
+            // Служебный режим: показать только окно подключения телефона (для проверки вёрстки).
+            if (args.Length == 1 && args[0] == "--guide")
+            {
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                Scrcpy.Locate(AppDomain.CurrentDomain.BaseDirectory);
+                Application.Run(new ConnectForm());
+                return;
+            }
+            // Служебный режим: собрать отчёт без окна (то же, что кнопка «Записать лог»).
+            if (args.Length == 2 && args[0] == "--report")
+            {
+                string appDir = AppDomain.CurrentDomain.BaseDirectory;
+                Scrcpy.Locate(appDir);
+                System.IO.File.WriteAllText(args[1], AppLog.BuildReport(appDir, "(служебный режим)"), new System.Text.UTF8Encoding(true));
+                return;
+            }
             bool first;
             using (Mutex m = new Mutex(true, "PhoneCast.SingleInstance", out first))
             {
@@ -34,7 +78,18 @@ namespace PhoneCast
                 }
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
+                AppLog.Init(AppDomain.CurrentDomain.BaseDirectory);
+                Application.ThreadException += delegate(object s, System.Threading.ThreadExceptionEventArgs e)
+                {
+                    AppLog.Write("НЕОБРАБОТАННАЯ ОШИБКА: " + e.Exception);
+                    MessageBox.Show("Ошибка в программе:\n" + e.Exception.Message + "\n\nНажмите «Записать лог» и пришлите файл автору.", "PhoneCast");
+                };
+                AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs e)
+                {
+                    AppLog.Write("АВАРИЯ: " + e.ExceptionObject);
+                };
                 Application.Run(new MainForm());
+                AppLog.Write("программа закрыта");
             }
         }
     }
@@ -92,7 +147,7 @@ namespace PhoneCast
         }
     }
 
-    class MainForm : Form
+    partial class MainForm : Form
     {
         // UxPlay ищем сначала в папке runtime рядом с программой (переносимая сборка),
         // затем в установленном MSYS2 (сборка для разработки).
@@ -103,12 +158,13 @@ namespace PhoneCast
         const string ObsWindow = "Direct3D11 renderer:GSTD3D11:uxplay.exe";
         const string ObsSourceName = "PhoneCast";
 
-        // Android: встроенный в Windows приёмник Miracast «Беспроводной дисплей».
+        // Android без настройки телефона: встроенный в Windows приёмник Miracast (большая задержка).
         const string MiracastAppId = @"shell:AppsFolder\Microsoft.PPIProjection_cw5n1h2txyewy!Microsoft.PPIProjection";
         const string MiracastPackageDir = @"C:\Windows\SystemApps\Microsoft.PPIProjection_cw5n1h2txyewy";
         const string ObsAndroidSourceName = "PhoneCast Android";
-        // Запасное имя окна; обычно точное имя берётся из списка окон самого OBS.
-        const string ObsAndroidWindow = "Беспроводной дисплей:ApplicationFrameWindow:ApplicationFrameHost.exe";
+        // Окно scrcpy (заголовок задаём сами). Точное имя берётся из списка окон самого OBS.
+        const string AndroidWindowTitle = "PhoneCast Android";
+        const string ObsAndroidWindow = AndroidWindowTitle + ":SDL_app:scrcpy.exe";
 
         static readonly string[] ModeNames = {
             "Максимум качества (HEVC, родное разрешение)",
@@ -130,7 +186,7 @@ namespace PhoneCast
 
         Label status, detail;
         ComboBox mode;
-        Button btnObs, btnRestart, btnLog, btnAndroid, btnAndroidObs;
+        Button btnObs, btnRestart, btnLog;
         NotifyIcon tray;
 
         public MainForm()
@@ -140,7 +196,7 @@ namespace PhoneCast
             if (File.Exists(bundled)) UxplayPath = bundled;
             else { UxplayPath = DevUxplayPath; runtimeDir = null; }
 
-            Text = "PhoneCast";
+            Text = AppInfo.Title;
             Font = new Font("Segoe UI", 9.5f);
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
@@ -148,7 +204,7 @@ namespace PhoneCast
 #if IOS_ONLY
             ClientSize = new Size(440, 232);
 #else
-            ClientSize = new Size(440, 372);
+            ClientSize = new Size(440, 232 + AndroidSectionHeight);
 #endif
             StartPosition = FormStartPosition.CenterScreen;
             Icon = SystemIcons.Application;
@@ -168,7 +224,7 @@ namespace PhoneCast
             mode.Items.AddRange(ModeNames);
             mode.SetBounds(80, 96, 344, 26);
             mode.SelectedIndex = LoadMode();
-            mode.SelectedIndexChanged += delegate { SaveMode(); StartUxplay(); };
+            mode.SelectedIndexChanged += delegate { AppLog.Write("режим: " + mode.Text); SaveMode(); StartUxplay(); };
 
             btnObs = new Button();
             btnObs.Text = "Добавить iPhone в OBS";
@@ -178,39 +234,16 @@ namespace PhoneCast
             btnRestart = new Button();
             btnRestart.Text = "Перезапустить";
             btnRestart.SetBounds(16, 186, 200, 30);
-            btnRestart.Click += delegate { StartUxplay(); };
+            btnRestart.Click += delegate { AppLog.Write("кнопка: Перезапустить"); StartUxplay(); };
 
             btnLog = new Button();
-            btnLog.Text = "Открыть лог";
+            btnLog.Text = "Записать лог";
             btnLog.SetBounds(224, 186, 200, 30);
-            btnLog.Click += delegate { OpenLog(); };
-
-            Label line = new Label();
-            line.BorderStyle = BorderStyle.Fixed3D;
-            line.SetBounds(16, 230, 408, 2);
-
-            Label androidTitle = new Label();
-            androidTitle.Text = "Android";
-            androidTitle.Font = new Font("Segoe UI Semibold", 13f);
-            androidTitle.SetBounds(16, 240, 408, 30);
-            Label androidHint = new Label();
-            androidHint.ForeColor = SystemColors.GrayText;
-            androidHint.Text = "Откройте приёмник, затем на телефоне в шторке: «Трансляция» или Smart View → этот компьютер.";
-            androidHint.SetBounds(17, 272, 408, 40);
-
-            btnAndroid = new Button();
-            btnAndroid.Text = "Открыть приёмник Android";
-            btnAndroid.SetBounds(16, 322, 200, 36);
-            btnAndroid.Click += delegate { OpenMiracastReceiver(); };
-
-            btnAndroidObs = new Button();
-            btnAndroidObs.Text = "Добавить Android в OBS";
-            btnAndroidObs.SetBounds(224, 322, 200, 36);
-            btnAndroidObs.Click += delegate { AddToObsClicked(btnAndroidObs, true); };
+            btnLog.Click += delegate { SaveLogClicked(); };
 
             Controls.AddRange(new Control[] { status, detail, modeLabel, mode, btnObs, btnRestart, btnLog });
 #if !IOS_ONLY
-            Controls.AddRange(new Control[] { line, androidTitle, androidHint, btnAndroid, btnAndroidObs });
+            BuildAndroidSection(232);
 #endif
 
             ContextMenuStrip menu = new ContextMenuStrip();
@@ -231,7 +264,7 @@ namespace PhoneCast
                 }
             };
             Shown += delegate { StartUxplay(); };
-            FormClosing += delegate { stopping = true; StopUxplay(); tray.Visible = false; };
+            FormClosing += delegate { stopping = true; StopUxplay(); StopAndroid(); tray.Visible = false; };
         }
 
         void RestoreFromTray()
@@ -272,6 +305,7 @@ namespace PhoneCast
 
         void SetStatus(string title, string text, Color color)
         {
+            AppLog.Write("iPhone: " + title + (text.Length > 0 ? " — " + text : ""));
             status.Text = title;
             status.ForeColor = color;
             detail.Text = text;
@@ -435,10 +469,36 @@ namespace PhoneCast
             SetStatus("Ждёт iPhone", "На iPhone: Пункт управления → «Повтор экрана» → PhoneCast.\nТелефон и ноутбук должны быть в одной сети Wi‑Fi.", SystemColors.ControlText);
         }
 
-        void OpenLog()
+        /// <summary>Сохраняет в один файл журнал программы, логи UxPlay и scrcpy и сведения о сети.</summary>
+        async void SaveLogClicked()
         {
-            string path = Path.Combine(dir, "uxplay.log");
-            if (File.Exists(path)) Process.Start("notepad.exe", "\"" + path + "\"");
+            AppLog.Write("кнопка: Записать лог");
+            using (SaveFileDialog d = new SaveFileDialog())
+            {
+                d.Title = "Куда сохранить лог PhoneCast";
+                d.Filter = "Текстовый файл (*.txt)|*.txt";
+                d.FileName = "PhoneCast-log-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".txt";
+                d.InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                btnLog.Enabled = false;
+                string oldText = btnLog.Text;
+                btnLog.Text = "Собираю…";
+                try
+                {
+                    string target = d.FileName;
+                    string uxplay = UxplayPath;
+                    await Task.Run(delegate { File.WriteAllText(target, AppLog.BuildReport(dir, uxplay), new UTF8Encoding(true)); });
+                    AppLog.Write("лог сохранён: " + target);
+                    Process.Start("explorer.exe", "/select,\"" + target + "\"");
+                }
+                catch (Exception ex)
+                {
+                    AppLog.Write("не удалось сохранить лог: " + ex.Message);
+                    MessageBox.Show(this, "Не удалось сохранить лог:\n" + ex.Message, "PhoneCast", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+                btnLog.Text = oldText;
+                btnLog.Enabled = true;
+            }
         }
 
         // ---------- Android (Miracast) ----------
@@ -471,12 +531,7 @@ namespace PhoneCast
 
         async void AddToObsClicked(Button button, bool android)
         {
-            // OBS видит окно приёмника, только когда оно открыто.
-            if (android && Process.GetProcessesByName("Receiver").Length == 0)
-            {
-                if (!OpenMiracastReceiver()) return;
-                await Task.Delay(2500);
-            }
+            AppLog.Write("кнопка: " + button.Text);
             button.Enabled = false;
             string oldText = button.Text;
             button.Text = "Подключаюсь к OBS…";
@@ -498,7 +553,7 @@ namespace PhoneCast
                     + "3. Нажмите кнопку ещё раз.\n\n"
                     + "Либо вручную: Источники → «+» → Захват окна → окно\n"
                     + (android
-                        ? "«Беспроводной дисплей» (приёмник должен быть открыт)."
+                        ? "«[scrcpy.exe]: PhoneCast Android» (оно появляется после начала трансляции)."
                         : "«[uxplay.exe]: Direct3D11 renderer» (оно появляется после подключения iPhone).");
             }
             catch (Exception ex)
@@ -507,6 +562,7 @@ namespace PhoneCast
             }
             button.Text = oldText;
             button.Enabled = true;
+            AppLog.Write("OBS: " + message);
             MessageBox.Show(this, message, "PhoneCast и OBS", MessageBoxButtons.OK, ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
         }
     }
@@ -518,7 +574,7 @@ namespace PhoneCast
     {
         static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
 
-        /// <param name="android">true: окно приёмника Miracast (UWP), его точное имя берётся из списка окон OBS.</param>
+        /// <param name="android">true: окно scrcpy; его точное имя берётся из списка окон, который видит OBS.</param>
         public static string AddSource(string name, string window, bool android)
         {
             int port = 4455;
@@ -573,7 +629,7 @@ namespace PhoneCast
 
                 Dictionary<string, object> settings = new Dictionary<string, object>();
                 settings["window"] = window;
-                settings["priority"] = android ? 1 : 2; // искать окно по заголовку (Android) или по процессу (iPhone)
+                settings["priority"] = 2;        // искать окно по имени процесса
                 settings["method"] = 2;          // Windows Graphics Capture: видит окно, даже если оно перекрыто
                 settings["cursor"] = false;
                 settings["client_area"] = true;  // без рамки и заголовка
@@ -593,7 +649,7 @@ namespace PhoneCast
                     data["inputName"] = name;
                     data["inputSettings"] = settings;
                     Request(ws, "SetInputSettings", data);
-                    if (android) PickMiracastWindow(ws, name);
+                    if (android) PickWindow(ws, name, ":scrcpy.exe");
                     return "Источник «" + name + "» уже есть в OBS — его настройки обновлены.";
                 }
                 string scene = Convert.ToString(Request(ws, "GetCurrentProgramScene", null)["currentProgramSceneName"]);
@@ -604,18 +660,17 @@ namespace PhoneCast
                 Request(ws, "CreateInput", data);
                 if (android)
                 {
-                    bool found = PickMiracastWindow(ws, name);
+                    PickWindow(ws, name, ":scrcpy.exe");
                     return "Источник «" + name + "» добавлен в сцену «" + scene + "».\n\n"
-                        + (found ? "" : "OBS пока не видит окно «Беспроводной дисплей» — откройте приёмник и нажмите кнопку ещё раз.\n\n")
-                        + "Картинка телефона появится после подключения с Android.";
+                        + "Картинка появится, когда идёт трансляция с Android. Звук телефона идёт этим же источником.";
                 }
                 return "Источник «" + name + "» добавлен в сцену «" + scene + "».\n\n"
                     + "Картинка появится, когда iPhone подключён. Звук телефона идёт этим же источником.";
             }
         }
 
-        /// <summary>Находит окно приёмника Miracast в списке окон, который видит сам OBS, и назначает его источнику.</summary>
-        static bool PickMiracastWindow(ClientWebSocket ws, string name)
+        /// <summary>Находит в списке окон, который видит сам OBS, окно нужного процесса и назначает его источнику.</summary>
+        static bool PickWindow(ClientWebSocket ws, string name, string suffix)
         {
             Dictionary<string, object> q = new Dictionary<string, object>();
             q["inputName"] = name;
@@ -625,14 +680,7 @@ namespace PhoneCast
             foreach (object o in (IEnumerable)r["propertyItems"])
             {
                 string value = Convert.ToString(((Dictionary<string, object>)o)["itemValue"]);
-                if (value.IndexOf(":ApplicationFrameWindow:", StringComparison.Ordinal) < 0) continue;
-                if (value.EndsWith(":Receiver.exe", StringComparison.OrdinalIgnoreCase)
-                    || value.StartsWith("Беспроводной дисплей:", StringComparison.Ordinal)
-                    || value.StartsWith("Wireless Display:", StringComparison.Ordinal))
-                {
-                    best = value;
-                    break;
-                }
+                if (value.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) { best = value; break; }
             }
             if (best == null) return false;
             Dictionary<string, object> s = new Dictionary<string, object>();

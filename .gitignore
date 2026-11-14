@@ -25,3 +25,6 @@ windows/PhoneCast.ini
 third_party/
 windows/PhoneCastAndroid.exe
 windows/miracast.log
+windows/scrcpy.log
+windows/PhoneCast_new.exe
+windows/phonecast.log

@@ -17,43 +17,41 @@
 
 Окно с картинкой нельзя сворачивать (перекрывать другими окнами можно).
 
-**Android (без приложения и без настройки телефона)**
+**Android (Wi‑Fi, минимальная задержка)**
 
-Используется Miracast и встроенный в Windows приёмник «Беспроводной дисплей»
-(один раз установить: Параметры → Система → Дополнительные компоненты → «Беспроводной дисплей»).
+Используется [scrcpy](https://github.com/Genymobile/scrcpy) (Apache 2.0): на телефон ничего не ставится,
+один раз включается «Отладка по Wi‑Fi» (Android 11+).
 
-1. В PhoneCast нажать «Открыть приёмник Android».
-2. На телефоне в шторке: «Трансляция» / Smart View → выбрать этот компьютер.
-3. «Добавить Android в OBS» — создаст источник «PhoneCast Android».
+1. В PhoneCast нажать «Подключить телефон» — откроется подсказка из трёх шагов и QR‑код.
+2. На телефоне: режим разработчика → «Отладка по Wi‑Fi» → «Подключить устройство с помощью QR‑кода».
+3. Дальше каждый раз достаточно кнопки «Начать трансляцию»; «Добавить Android в OBS» создаёт источник «PhoneCast Android».
 
-Работает не на всех телефонах (на Pixel и части чистого Android Miracast нет);
-задержка и качество ниже, чем у AirPlay. С реальным телефоном пока не проверено.
+scrcpy ищется в `%LOCALAPPDATA%/PhoneCast/scrcpy`, в `runtime/scrcpy` рядом с программой и в `third_party/scrcpy`
+(берётся самая новая версия). Кнопка «Обновление» сверяется с последним выпуском на GitHub, скачивает его,
+проверяет SHA‑256 по `SHA256SUMS.txt` выпуска и ставит в `%LOCALAPPDATA%`.
 
-**Что нужно на ПК**
+Запасной способ без настройки телефона — ссылка «Без настройки телефона (Miracast)»: встроенный приёмник Windows,
+задержка около секунды.
 
-- MSYS2 в `C:\msys64` с GStreamer (`gstreamer`, `gst-plugins-base/good/bad`, `gst-libav`, `libplist`, `cmake`, `gcc`, `ninja`).
-- UxPlay 1.74, собранный с `windows/uxplay-phonecast.patch` и установленный в `C:\msys64\ucrt64\bin\uxplay.exe`.
-  Патч: объявление в сети только через Ethernet/Wi‑Fi (иначе мешает VPN) и восстановление после блокировки экрана.
-- Сборка самого приложения: `windows\build.cmd` (штатный компилятор C# из Windows).
+Служебные режимы `PhoneCast.exe`: `--qr "текст" файл.png`, `--selftest файл.txt`, `--guide`.
 
-**Переносимая сборка для передачи другим (только iPhone)**
+**Переносимая сборка для передачи другим**
 
-Архив `dist/PhoneCast-iOS-<версия>.zip` — программа, UxPlay и все библиотеки GStreamer;
-на чужом компьютере MSYS2 не нужен. Сборка:
+`MSYSTEM=UCRT64 C:/msys64/usr/bin/bash.exe -lc "cd ./PhoneCast/windows && bash make-package.sh <версия> [full|ios]"`
 
-1. `MSYSTEM=UCRT64 C:/msys64/usr/bin/bash.exe -lc "cd ./PhoneCast/windows && bash make-package.sh"` —
-   собирает папку `dist/PhoneCast` (UxPlay, плагины и их DLL, инструкция, лицензии).
-2. Собрать в неё программу без раздела Android: `csc ... /define:IOS_ONLY /out:dist/PhoneCast/PhoneCast.exe`
-   (те же параметры, что в `windows/build.cmd`).
-3. Упаковать папку `dist/PhoneCast` в zip.
+Собирает папку `dist/PhoneCast` (программа, UxPlay с библиотеками GStreamer, инструкция, лицензии) и архив
+`dist/PhoneCast-<версия>.zip`. Вариант `full` (по умолчанию) включает scrcpy для Android,
+`ios` — только iPhone (раздел Android скрыт, архив `...-iOS.zip`). На чужом компьютере MSYS2 не нужен:
+программа находит UxPlay и scrcpy в папке `runtime` рядом с собой.
 
-Программа сама находит UxPlay в папке `runtime` рядом с собой, а если её нет — в `C:/msys64`.
+Номер версии программы — `AppInfo.Version` в `windows/PhoneCast/Log.cs`.
+Кнопка «Записать лог» сохраняет в один файл журнал программы, логи UxPlay и scrcpy и сведения о сети.
 
 **Файлы**
 
 | Файл | Назначение |
 |---|---|
-| `windows/PhoneCast/PhoneCast.cs` | исходник приложения |
+| `windows/PhoneCast/*.cs` | исходники приложения: главное окно и OBS, Android (scrcpy), подсказка и QR, обновление |
 | `windows/uxplayrc` | настройки UxPlay: имя, 60 к/с, постоянные порты, синхронизация звука |
 | `windows/PhoneCast-AirPlay.cmd` | запуск UxPlay в консоли, для диагностики |
 | `windows/uxplay.log` | лог последнего запуска |

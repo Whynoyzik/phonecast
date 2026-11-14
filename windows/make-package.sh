@@ -1,10 +1,12 @@
 #!/usr/bin/bash
-# Собирает переносимую папку PhoneCast для iPhone (AirPlay): программа + UxPlay + GStreamer.
-# Запускать в терминале MSYS2 UCRT64 (или: MSYSTEM=UCRT64 C:\msys64\usr\bin\bash.exe -l make-package.sh).
-# Результат: ../dist/PhoneCast/ и ../dist/PhoneCast-iOS-<версия>.zip
+# Собирает переносимый архив PhoneCast: программа + UxPlay + GStreamer (+ scrcpy для Android).
+# Запуск:  MSYSTEM=UCRT64 C:/msys64/usr/bin/bash.exe -lc "cd ./PhoneCast/windows && bash make-package.sh <версия> [full|ios]"
+#   full (по умолчанию) — iPhone и Android;  ios — только iPhone, без раздела Android и без scrcpy.
+# Результат: ../dist/PhoneCast/ и ../dist/PhoneCast-<версия>[-iOS].zip
 set -euo pipefail
 
-VERSION="${1:-1.0}"
+VERSION="${1:-0.0.0}"
+VARIANT="${2:-full}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 OUT="$ROOT/dist/PhoneCast"
@@ -19,6 +21,7 @@ PLUGINS="app coreelements typefindfunctions playback videoparsersbad audioparser
 rm -rf "$OUT"
 mkdir -p "$OUT/runtime/bin" "$OUT/runtime/lib/gstreamer-1.0" "$OUT/runtime/libexec/gstreamer-1.0" "$OUT/licenses"
 
+# ---------- iPhone: UxPlay и GStreamer ----------
 cp "$UCRT/bin/uxplay.exe" "$OUT/runtime/bin/"
 cp "$UCRT/libexec/gstreamer-1.0/gst-plugin-scanner.exe" "$OUT/runtime/libexec/gstreamer-1.0/"
 for p in $PLUGINS; do
@@ -33,12 +36,9 @@ deps "$OUT/runtime/bin/uxplay.exe" "$OUT/runtime/libexec/gstreamer-1.0/gst-plugi
   cp -n "$dll" "$OUT/runtime/bin/"
 done
 # Сканер плагинов лежит в другой папке и ищет DLL рядом с собой.
-cp "$OUT"/runtime/bin/*.dll "$OUT/runtime/libexec/gstreamer-1.0/" 2>/dev/null || true
-# Экономим место: сканеру нужны только библиотеки ядра, но точный список зависит от версии,
-# поэтому кладём жёсткие ссылки вместо копий, если файловая система это позволяет.
-rm -f "$OUT"/runtime/libexec/gstreamer-1.0/*.dll
-SCANNER_DEPS=$(deps "$OUT/runtime/libexec/gstreamer-1.0/gst-plugin-scanner.exe")
-for dll in $SCANNER_DEPS; do cp -n "$dll" "$OUT/runtime/libexec/gstreamer-1.0/"; done
+for dll in $(deps "$OUT/runtime/libexec/gstreamer-1.0/gst-plugin-scanner.exe"); do
+  cp -n "$dll" "$OUT/runtime/libexec/gstreamer-1.0/"
+done
 
 cp "$HERE/uxplayrc" "$OUT/"
 cp "$HERE/README-package.txt" "$OUT/Инструкция.txt"
@@ -46,6 +46,37 @@ cp "$ROOT/third_party/uxplay/LICENSE" "$OUT/licenses/UxPlay-GPL-3.0.txt"
 cp "$HERE/uxplay-phonecast.patch" "$OUT/licenses/uxplay-phonecast.patch"
 cp "$HERE/LICENSES-package.txt" "$OUT/licenses/ЛИЦЕНЗИИ.txt"
 
-echo "папка: $OUT"
-du -sh "$OUT" | cut -f1
-ls "$OUT/runtime/bin" | wc -l
+# ---------- Android: scrcpy ----------
+DEFINE=""
+SUFFIX=""
+if [ "$VARIANT" = "ios" ]; then
+  DEFINE="/define:IOS_ONLY"
+  SUFFIX="-iOS"
+else
+  SCRCPY="$(ls -d "$ROOT"/third_party/scrcpy/scrcpy-win64-v* | sort -V | tail -1)"
+  mkdir -p "$OUT/runtime/scrcpy"
+  cp "$SCRCPY"/* "$OUT/runtime/scrcpy/"
+  rm -f "$OUT/runtime/scrcpy/open_a_terminal_here.bat" "$OUT/runtime/scrcpy/scrcpy-noconsole.vbs" "$OUT/runtime/scrcpy/scrcpy-console.bat"
+  basename "$SCRCPY" | sed 's/.*-v//' > "$OUT/runtime/scrcpy/version.txt"
+  cp "$SCRCPY/LICENSE.txt" "$OUT/licenses/scrcpy-Apache-2.0.txt"
+  echo "scrcpy: $(cat "$OUT/runtime/scrcpy/version.txt")"
+fi
+
+# ---------- сама программа ----------
+FW='C:\Windows\Microsoft.NET\Framework64\v4.0.30319'
+WIN_OUT="$(cygpath -w "$OUT")"
+WIN_SRC="$(cygpath -w "$HERE/PhoneCast")"
+MSYS2_ARG_CONV_EXCL='*' "$(cygpath -u "$FW")/csc.exe" /nologo /codepage:65001 /target:winexe /optimize+ /platform:x64 $DEFINE \
+  "/out:$WIN_OUT\\PhoneCast.exe" \
+  /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll \
+  /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll \
+  "$WIN_SRC\\*.cs"
+
+# ---------- архив ----------
+ZIP="$ROOT/dist/PhoneCast-$VERSION$SUFFIX.zip"
+rm -f "$ZIP"
+powershell.exe -NoProfile -Command "Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::CreateFromDirectory('$WIN_OUT', '$(cygpath -w "$ZIP")', [IO.Compression.CompressionLevel]::Optimal, \$true)"
+
+echo "папка:  $OUT ($(du -sh "$OUT" | cut -f1))"
+echo "архив:  $ZIP ($(du -h "$ZIP" | cut -f1))"
+sha256sum "$ZIP" | cut -d' ' -f1

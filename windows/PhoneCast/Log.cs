@@ -9,7 +9,7 @@ namespace PhoneCast
 {
     static class AppInfo
     {
-        public const string Version = "0.3.1";
+        public const string Version = "0.4.5";
         public const string Title = "PhoneCast " + Version + " (тестовая сборка)";
     }
 
@@ -54,6 +54,7 @@ namespace PhoneCast
             sb.AppendLine("Windows: " + WindowsName() + (Environment.Is64BitOperatingSystem ? ", 64 бита" : ", 32 бита"));
             sb.AppendLine("Папка программы: " + dir);
             sb.AppendLine("UxPlay: " + uxplayPath + (File.Exists(uxplayPath) ? "" : " (НЕТ ФАЙЛА)"));
+            sb.AppendLine("Настройки: " + Settings.Dump());
             sb.AppendLine("scrcpy: " + (Scrcpy.Dir != null ? Scrcpy.Dir + ", версия " + Scrcpy.Version.ToString(3) : "не найден"));
             sb.AppendLine();
 
@@ -72,7 +73,16 @@ namespace PhoneCast
             catch (Exception ex) { sb.AppendLine("ошибка: " + ex.Message); }
             sb.AppendLine();
 
-            if (Scrcpy.Dir != null)
+            // adb опрашиваем, только если он уже работает: его первый запуск открывает сетевой поиск телефонов,
+            // и Windows показала бы свой запрос брандмауэра посреди сохранения лога.
+            bool adbRunning = false;
+            try { adbRunning = System.Diagnostics.Process.GetProcessesByName("adb").Length > 0; } catch { }
+            if (Scrcpy.Dir != null && !adbRunning)
+            {
+                sb.AppendLine("--- Android: adb не запущен (телефон в этом сеансе не подключали) ---");
+                sb.AppendLine();
+            }
+            if (Scrcpy.Dir != null && adbRunning)
             {
                 sb.AppendLine("--- Android: adb devices ---");
                 try { sb.AppendLine(Adb.Run("devices -l", 6000).Trim()); } catch (Exception ex) { sb.AppendLine("ошибка: " + ex.Message); }
@@ -85,6 +95,7 @@ namespace PhoneCast
             AppendFile(sb, "iPhone: UxPlay, текущий запуск (uxplay.log)", Path.Combine(dir, "uxplay.log"));
             AppendFile(sb, "iPhone: UxPlay, прошлый запуск (uxplay.prev.log)", Path.Combine(dir, "uxplay.prev.log"));
             AppendFile(sb, "Android: scrcpy, последний вывод экрана (scrcpy.log)", Path.Combine(dir, "scrcpy.log"));
+            AppendFile(sb, "Android: scrcpy, предыдущий вывод экрана (scrcpy.prev.log)", Path.Combine(dir, "scrcpy.prev.log"));
             return sb.ToString();
         }
 

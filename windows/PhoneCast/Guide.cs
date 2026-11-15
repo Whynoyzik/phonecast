@@ -17,8 +17,12 @@ namespace PhoneCast
 
         Label state;
         Timer timer;
-        bool busy, done;
+        bool busy, done, paired;
+
+        /// <summary>Серийный номер телефона, который только что связали (для запуска вывода именно с него).</summary>
+        public string Serial;
         string seenPairingAddress = "";
+        string pairedHost = "";
 
         public ConnectForm()
         {
@@ -101,6 +105,22 @@ namespace PhoneCast
             busy = true;
             try
             {
+                if (paired)
+                {
+                    // Сопряжение уже было: ждём только появления телефона среди устройств.
+                    string host = pairedHost;
+                    string found = await Task.Run(() => Adb.FindByHost(host));
+                    if (IsDisposed || done) return;
+                    if (found != null)
+                    {
+                        Serial = found;
+                        AppLog.Write("телефон появился в сети после ожидания");
+                        done = true;
+                        DialogResult = DialogResult.OK;
+                        Close();
+                    }
+                    return;
+                }
                 List<MdnsService> services = await Task.Run(() => Adb.Services());
                 if (IsDisposed || done) return;
                 MdnsService mine = null;
@@ -127,9 +147,9 @@ namespace PhoneCast
         {
             SetState("Телефон найден, связываю…", SystemColors.ControlText);
             string output = "";
-            bool paired = await Task.Run(() => Adb.Pair(address, code, out output));
+            bool pairedNow = await Task.Run(() => Adb.Pair(address, code, out output));
             if (IsDisposed) return;
-            if (!paired)
+            if (!pairedNow)
             {
                 SetState("Не удалось связать телефон:\n" + output, Color.Firebrick);
                 return;
@@ -138,20 +158,15 @@ namespace PhoneCast
             string host = address.Substring(0, address.LastIndexOf(':'));
             bool connected = false;
             // После сопряжения телефон объявляет службу подключения — обычно в течение пары секунд.
-            for (int attempt = 0; attempt < 12 && !connected && !IsDisposed; attempt++)
+            for (int attempt = 0; attempt < 30 && !connected && !IsDisposed; attempt++)
             {
-                connected = await Task.Run(delegate
+                string found = await Task.Run(() => Adb.FindByHost(host));
+                if (found != null) { Serial = found; connected = true; }
+                if (!connected)
                 {
-                    if (Adb.Devices().Count > 0) return true;
-                    foreach (MdnsService s in Adb.Services())
-                    {
-                        if (s.IsPairing || s.Host != host) continue;
-                        string ignored;
-                        if (Adb.Connect(s.Address, out ignored)) return true;
-                    }
-                    return false;
-                });
-                if (!connected) await Task.Delay(1000);
+                    if (attempt == 5) SetState("Связано. Жду, когда телефон появится в сети — это может занять до полминуты…", SystemColors.ControlText);
+                    await Task.Delay(1000);
+                }
             }
             if (IsDisposed) return;
             if (connected)
@@ -162,7 +177,10 @@ namespace PhoneCast
             }
             else
             {
-                SetState("Телефон связан, но подключиться не удалось.\nВыключите и включите «Отладку по Wi‑Fi» на телефоне и нажмите «Вывод экрана».", Color.DarkOrange);
+                // Не сдаёмся: телефон уже связан, и как только он появится в сети, окно закроется само.
+                paired = true;
+                pairedHost = host;
+                SetState("Телефон связан, но пока не виден в сети. Окно закроется само, как только он появится.\nЕсли этого не происходит — выключите и включите «Отладку по Wi‑Fi» на телефоне.", Color.DarkOrange);
             }
         }
 
@@ -171,9 +189,11 @@ namespace PhoneCast
             using (CodeForm f = new CodeForm(seenPairingAddress))
             {
                 if (f.ShowDialog(this) != DialogResult.OK) return;
-                while (busy) await Task.Delay(100);
+                while (busy && !IsDisposed) await Task.Delay(100);
+                if (IsDisposed || done) return;
                 busy = true;
                 try { await PairAndConnect(f.Address, f.Code); }
+                catch (Exception ex) { SetState("Не удалось связать телефон: " + ex.Message, Color.Firebrick); }
                 finally { busy = false; }
             }
         }

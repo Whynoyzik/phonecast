@@ -64,8 +64,44 @@ namespace PhoneCast
             if (args.Length == 2 && args[0] == "--report")
             {
                 string appDir = AppDomain.CurrentDomain.BaseDirectory;
+                Settings.Load(appDir);
                 Scrcpy.Locate(appDir);
                 System.IO.File.WriteAllText(args[1], AppLog.BuildReport(appDir, "(служебный режим)"), new System.Text.UTF8Encoding(true));
+                return;
+            }
+            // Служебные режимы для проверки настроек: командные строки и окна настроек без главного окна.
+            if (args.Length == 2 && args[0] == "--args")
+            {
+                Settings.Load(AppDomain.CurrentDomain.BaseDirectory);
+                System.IO.File.WriteAllText(args[1], "uxplay " + Settings.UxplayArgs() + System.Environment.NewLine
+                    + "scrcpy " + Settings.ScrcpyArgs("TEST", "PhoneCast Android") + System.Environment.NewLine
+                    + Settings.IphoneSummary() + System.Environment.NewLine + Settings.AndroidSummary() + System.Environment.NewLine);
+                return;
+            }
+            if (args.Length == 2 && args[0] == "--settings")
+            {
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                Settings.Load(AppDomain.CurrentDomain.BaseDirectory);
+                if (args[1] == "iphone") SettingsDialogs.ShowIphone(null); else SettingsDialogs.ShowAndroid(null);
+                return;
+            }
+            // Служебный режим: проверка чтения правил брандмауэра (ничего не меняет).
+            if (args.Length == 2 && args[0] == "--fwcheck")
+            {
+                string appDir = AppDomain.CurrentDomain.BaseDirectory;
+                Scrcpy.Locate(appDir);
+                System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+                string ux = System.IO.File.Exists(System.IO.Path.Combine(appDir, "runtime", "bin", "uxplay.exe"))
+                    ? System.IO.Path.Combine(appDir, "runtime", "bin", "uxplay.exe") : "C:/msys64/ucrt64/bin/uxplay.exe";
+                string text = "uxplay " + ux + " allowed=" + Firewall.IsAllowed(ux) + System.Environment.NewLine;
+                if (Scrcpy.Dir != null)
+                {
+                    string adb = System.IO.Path.Combine(Scrcpy.Dir, "adb.exe");
+                    text += "adb " + adb + " allowed=" + Firewall.IsAllowed(adb) + System.Environment.NewLine;
+                }
+                text += "ms=" + sw.ElapsedMilliseconds + System.Environment.NewLine;
+                System.IO.File.WriteAllText(args[1], text);
                 return;
             }
             bool first;
@@ -73,12 +109,19 @@ namespace PhoneCast
             {
                 if (!first)
                 {
-                    MessageBox.Show("PhoneCast уже запущен (значок в области уведомлений).", "PhoneCast");
+                    // Вторая копия не нужна: просим уже запущенную показать своё окно и молча выходим.
+                    try
+                    {
+                        using (EventWaitHandle show = EventWaitHandle.OpenExisting(MainForm.ShowEventName)) show.Set();
+                    }
+                    catch { }
                     return;
                 }
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 AppLog.Init(AppDomain.CurrentDomain.BaseDirectory);
+                Settings.Load(AppDomain.CurrentDomain.BaseDirectory);
+                AppLog.Write("настройки: " + Settings.Dump());
                 Application.ThreadException += delegate(object s, System.Threading.ThreadExceptionEventArgs e)
                 {
                     AppLog.Write("НЕОБРАБОТАННАЯ ОШИБКА: " + e.Exception);
@@ -166,17 +209,6 @@ namespace PhoneCast
         const string AndroidWindowTitle = "PhoneCast Android";
         const string ObsAndroidWindow = AndroidWindowTitle + ":SDL_app:scrcpy.exe";
 
-        static readonly string[] ModeNames = {
-            "Максимум качества (HEVC, родное разрешение)",
-            "Совместимый (H.264, высота 1080)"
-        };
-        static readonly string[] ModeArgs = {
-            "-h265 -s 2532x2532@60",
-            // compliance=flexible: декодер H.264 отдаёт кадр сразу, не придерживая его в буфере
-            // переупорядочивания (иначе картинка отстаёт до секунды).
-            "-s 1920x1080@60 -vd \"d3d11h264dec compliance=flexible\""
-        };
-
         readonly string dir = AppDomain.CurrentDomain.BaseDirectory;
         readonly object logLock = new object();
         StreamWriter log;
@@ -184,9 +216,8 @@ namespace PhoneCast
         bool stopping;
         string device = "";
 
-        Label status, detail;
-        ComboBox mode;
-        Button btnObs, btnRestart, btnLog;
+        Label status, detail, iphoneSummary;
+        Button btnObs, btnRestart, btnLog, btnIphoneSettings;
         NotifyIcon tray;
 
         public MainForm()
@@ -201,50 +232,85 @@ namespace PhoneCast
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             AutoScaleMode = AutoScaleMode.Dpi;
+            // Окно из трёх блоков: «iPhone», «Android» и общая строка внизу — чтобы было видно, что к чему относится.
+            const int iphoneHeight = 188;
 #if IOS_ONLY
-            ClientSize = new Size(440, 232);
+            int footerTop = 8 + iphoneHeight + 10;
 #else
-            ClientSize = new Size(440, 232 + AndroidSectionHeight);
+            int footerTop = 8 + iphoneHeight + 8 + AndroidSectionHeight + 10;
 #endif
+            ClientSize = new Size(460, footerTop + 30 + 12);
             StartPosition = FormStartPosition.CenterScreen;
             Icon = SystemIcons.Application;
 
-            status = new Label();
-            status.Font = new Font("Segoe UI Semibold", 13f);
-            status.SetBounds(16, 14, 408, 30);
-            detail = new Label();
-            detail.ForeColor = SystemColors.GrayText;
-            detail.SetBounds(17, 46, 408, 44);
+            GroupBox iphone = new GroupBox();
+            iphone.Text = "iPhone";
+            iphone.Font = new Font("Segoe UI Semibold", 10f);
+            iphone.SetBounds(12, 8, 436, iphoneHeight);
+            Font normal = Font;
 
-            Label modeLabel = new Label();
-            modeLabel.Text = "Режим";
-            modeLabel.SetBounds(17, 100, 60, 22);
-            mode = new ComboBox();
-            mode.DropDownStyle = ComboBoxStyle.DropDownList;
-            mode.Items.AddRange(ModeNames);
-            mode.SetBounds(80, 96, 344, 26);
-            mode.SelectedIndex = LoadMode();
-            mode.SelectedIndexChanged += delegate { AppLog.Write("режим: " + mode.Text); SaveMode(); StartUxplay(); };
+            status = new Label();
+            status.Font = new Font("Segoe UI Semibold", 12f);
+            status.SetBounds(12, 26, 412, 26);
+            detail = new Label();
+            detail.Font = normal;
+            detail.ForeColor = SystemColors.GrayText;
+            detail.SetBounds(13, 54, 412, 40);
+
+            // слева — главное действие, справа — вывод в OBS (так же устроен блок Android)
+            btnRestart = new Button();
+            btnRestart.Font = normal;
+            btnRestart.Text = IphoneOnText;
+            btnRestart.SetBounds(12, 98, 202, 36);
+            btnRestart.Click += delegate
+            {
+                AppLog.Write("кнопка: " + btnRestart.Text);
+                if (proc != null) { StopUxplay(); SetIphoneOff(); }
+                else { EnsureFirewall(); StartUxplay(); }
+            };
 
             btnObs = new Button();
+            btnObs.Font = normal;
             btnObs.Text = "Добавить iPhone в OBS";
-            btnObs.SetBounds(16, 140, 408, 36);
+            btnObs.SetBounds(222, 98, 202, 36);
             btnObs.Click += delegate { AddToObsClicked(btnObs, false); };
 
-            btnRestart = new Button();
-            btnRestart.Text = "Перезапустить";
-            btnRestart.SetBounds(16, 186, 200, 30);
-            btnRestart.Click += delegate { AppLog.Write("кнопка: Перезапустить"); StartUxplay(); };
+            // текущие настройки одной строкой и кнопка, которая их меняет
+            iphoneSummary = new Label();
+            iphoneSummary.Font = normal;
+            iphoneSummary.ForeColor = SystemColors.GrayText;
+            iphoneSummary.SetBounds(13, 151, 300, 22);
+            iphoneSummary.Text = Settings.IphoneSummary();
 
+            btnIphoneSettings = new Button();
+            btnIphoneSettings.Font = normal;
+            btnIphoneSettings.Text = "Настройки";
+            btnIphoneSettings.SetBounds(314, 145, 110, 30);
+            btnIphoneSettings.Click += delegate
+            {
+                AppLog.Write("кнопка: Настройки iPhone");
+                if (!SettingsDialogs.ShowIphone(this)) return;
+                AppLog.Write("настройки: " + Settings.Dump());
+                iphoneSummary.Text = Settings.IphoneSummary();
+                if (proc != null) StartUxplay();   // перезапуск нужен, только если приём сейчас включён
+            };
+
+            iphone.Controls.AddRange(new Control[] { status, detail, btnRestart, btnObs, iphoneSummary, btnIphoneSettings });
+            Controls.Add(iphone);
+#if !IOS_ONLY
+            BuildAndroidSection(8 + iphoneHeight + 8);
+#endif
+
+            // общее для обоих телефонов
             btnLog = new Button();
             btnLog.Text = "Записать лог";
-            btnLog.SetBounds(224, 186, 200, 30);
+            btnLog.SetBounds(12, footerTop, 150, 30);
             btnLog.Click += delegate { SaveLogClicked(); };
-
-            Controls.AddRange(new Control[] { status, detail, modeLabel, mode, btnObs, btnRestart, btnLog });
-#if !IOS_ONLY
-            BuildAndroidSection(232);
-#endif
+            Label logHint = new Label();
+            logHint.ForeColor = SystemColors.GrayText;
+            logHint.Text = "Журнал работы — для разбора проблем";
+            logHint.SetBounds(172, footerTop + 6, 280, 22);
+            Controls.AddRange(new Control[] { btnLog, logHint });
 
             ContextMenuStrip menu = new ContextMenuStrip();
             menu.Items.Add("Открыть PhoneCast", null, delegate { RestoreFromTray(); });
@@ -263,8 +329,85 @@ namespace PhoneCast
                     Hide();
                 }
             };
-            Shown += delegate { StartUxplay(); };
-            FormClosing += delegate { stopping = true; StopUxplay(); StopAndroid(); tray.Visible = false; };
+            // Приём с iPhone не включается сам: пока он выключен, компьютер не объявляет себя в сети.
+            Shown += delegate
+            {
+                ListenForSecondInstance();
+                if (Settings.On("iphone.autostart")) { EnsureFirewall(); StartUxplay(); }
+                else SetIphoneOff();
+            };
+            FormClosing += delegate
+            {
+                stopping = true;
+                StopUxplay();
+                StopAndroid();
+                tray.Visible = false;
+                try { if (showEvent != null) { showEvent.Set(); showEvent.Dispose(); } } catch { }
+            };
+        }
+
+        public const string ShowEventName = "PhoneCast.ShowWindow";
+        EventWaitHandle showEvent;
+
+        /// <summary>Ждёт сигнала от повторно запущенной копии и показывает окно (в том числе из трея).</summary>
+        void ListenForSecondInstance()
+        {
+            try { showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName); }
+            catch { return; }
+            Thread t = new Thread(delegate()
+            {
+                while (true)
+                {
+                    try { showEvent.WaitOne(); } catch { return; }
+                    if (stopping || IsDisposed) return;
+                    try { BeginInvoke((MethodInvoker)delegate { AppLog.Write("повторный запуск: показываю окно"); RestoreFromTray(); }); } catch { return; }
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        // ---------- брандмауэр ----------
+
+        /// <summary>
+        /// Перед первым включением приёма или подключением телефона предлагает один раз разрешить
+        /// программы в брандмауэре — вместо отдельных запросов Windows для uxplay.exe и adb.exe.
+        /// </summary>
+        void EnsureFirewall()
+        {
+            try
+            {
+                if (Settings.On("firewall.declined")) return;
+                string adb = Scrcpy.Dir != null ? Path.Combine(Scrcpy.Dir, "adb.exe") : null;
+                bool uxOk = !File.Exists(UxplayPath) || Firewall.IsAllowed(UxplayPath);
+                bool adbOk = adb == null || Firewall.IsAllowed(adb);
+                if (uxOk && adbOk) return;
+                AppLog.Write("брандмауэр: разрешения нет (uxplay " + (uxOk ? "есть" : "нет") + ", adb " + (adbOk ? "есть" : "нет") + "), спрашиваю");
+                DialogResult answer = MessageBox.Show(this,
+                    "Чтобы телефон и компьютер видели друг друга, PhoneCast нужно разрешение в брандмауэре Windows.\n\n"
+                    + "Нажмите «Да» — Windows один раз спросит подтверждение, и больше вопросов не будет.\n"
+                    + "Если нажать «Нет», Windows позже задаст свои вопросы отдельно для каждой части программы.",
+                    "PhoneCast и брандмауэр Windows", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                if (answer != DialogResult.Yes)
+                {
+                    AppLog.Write("брандмауэр: пользователь отказался");
+                    Settings.Set("firewall.declined", "1");
+                    Settings.Save();
+                    return;
+                }
+                bool done = Firewall.Allow(uxOk ? null : UxplayPath, adbOk ? null : adb);
+                // Проверяем по факту: команда могла завершиться, не создав правил.
+                bool ok = done && (uxOk || Firewall.IsAllowed(UxplayPath)) && (adbOk || Firewall.IsAllowed(adb));
+                AppLog.Write("брандмауэр: " + (ok ? "правила созданы" : "правила не созданы"));
+                if (!ok)
+                {
+                    // Отказ в окне Windows, нет прав администратора или брандмауэром управляет другая программа:
+                    // больше не спрашиваем, дальше Windows задаст свои вопросы сама.
+                    Settings.Set("firewall.declined", "1");
+                    Settings.Save();
+                }
+            }
+            catch (Exception ex) { AppLog.Write("брандмауэр: ошибка " + ex.Message); }
         }
 
         void RestoreFromTray()
@@ -273,32 +416,6 @@ namespace PhoneCast
             WindowState = FormWindowState.Normal;
             Activate();
             tray.Visible = false;
-        }
-
-        // ---------- настройки ----------
-
-        string IniPath { get { return Path.Combine(dir, "PhoneCast.ini"); } }
-
-        int LoadMode()
-        {
-            try
-            {
-                foreach (string line in File.ReadAllLines(IniPath))
-                {
-                    if (line.StartsWith("mode="))
-                    {
-                        int v = int.Parse(line.Substring(5).Trim());
-                        if (v >= 0 && v < ModeArgs.Length) return v;
-                    }
-                }
-            }
-            catch { }
-            return 0;
-        }
-
-        void SaveMode()
-        {
-            try { File.WriteAllText(IniPath, "mode=" + mode.SelectedIndex + "\r\n"); } catch { }
         }
 
         // ---------- UxPlay ----------
@@ -312,8 +429,20 @@ namespace PhoneCast
             tray.Text = ("PhoneCast: " + title).Length > 63 ? "PhoneCast" : "PhoneCast: " + title;
         }
 
+        const string IphoneOnText = "Включить приём iPhone";
+        const string IphoneOffText = "Выключить приём iPhone";
+
+        void SetIphoneOff()
+        {
+            btnRestart.Text = IphoneOnText;
+            SetStatus("Приём iPhone выключен",
+                "Нажмите «Включить приём iPhone», и компьютер появится на iPhone в списке «Повтор экрана».", SystemColors.ControlText);
+        }
+
         void StopUxplay()
         {
+            LogIphoneSmoothness("приём остановлен");
+            iphoneStreamStart = DateTime.MinValue;
             Process p = proc;
             proc = null;
             if (p != null)
@@ -355,7 +484,9 @@ namespace PhoneCast
             }
             catch { /* без лога работать можно */ }
 
-            ProcessStartInfo psi = new ProcessStartInfo(UxplayPath, ModeArgs[mode.SelectedIndex]);
+            string uxplayArgs = Settings.UxplayArgs();
+            AppLog.Write("uxplay " + uxplayArgs);
+            ProcessStartInfo psi = new ProcessStartInfo(UxplayPath, uxplayArgs);
             psi.UseShellExecute = false;
             psi.CreateNoWindow = true;
             psi.RedirectStandardOutput = true;
@@ -393,6 +524,7 @@ namespace PhoneCast
             }
             catch (Exception ex)
             {
+                btnRestart.Text = IphoneOnText;
                 SetStatus("Не удалось запустить UxPlay", ex.Message, Color.Firebrick);
                 return;
             }
@@ -400,6 +532,7 @@ namespace PhoneCast
             proc = p;
             p.BeginOutputReadLine();
             p.BeginErrorReadLine();
+            btnRestart.Text = IphoneOffText;
             SetStatus("Запуск…", "Первый запуск после установки может занять до минуты.", SystemColors.ControlText);
         }
 
@@ -410,8 +543,10 @@ namespace PhoneCast
             {
                 BeginInvoke((MethodInvoker)delegate
                 {
-                    if (proc != p) return; // это был намеренный перезапуск
-                    SetStatus("UxPlay остановился", "Нажмите «Перезапустить». Подробности — в логе.", Color.Firebrick);
+                    if (proc != p) return; // это был намеренный перезапуск или выключение
+                    StopUxplay();
+                    btnRestart.Text = IphoneOnText;
+                    SetStatus("Приём iPhone остановился", "Нажмите «Включить приём iPhone». Если повторится — «Записать лог».", Color.Firebrick);
                 });
             }
             catch { }
@@ -435,8 +570,26 @@ namespace PhoneCast
             catch { }
         }
 
+        // Плавность iPhone: UxPlay (с патчем PhoneCast) пишет строку «timestamps jumped», когда кадры или звук
+        // приходят рывком. Число таких строк за сеанс — объективная мера рывков (0–2 в минуту — норма).
+        int iphoneVideoJumps, iphoneAudioJumps;
+        DateTime iphoneStreamStart = DateTime.MinValue;
+
+        void LogIphoneSmoothness(string when)
+        {
+            if (iphoneStreamStart == DateTime.MinValue) return;
+            double minutes = (DateTime.Now - iphoneStreamStart).TotalMinutes;
+            AppLog.Write(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "iPhone, плавность ({0}): за {1:F1} мин рывков видео {2}, звука {3}", when, minutes, iphoneVideoJumps, iphoneAudioJumps));
+        }
+
         void Parse(string line)
         {
+            if (line.Contains("timestamps jumped"))
+            {
+                if (line.Contains("audio")) iphoneAudioJumps++; else iphoneVideoJumps++;
+                return;
+            }
             Match m;
             if (line.Contains("Initialized server socket"))
             {
@@ -449,12 +602,20 @@ namespace PhoneCast
             }
             else if ((m = ReVideo.Match(line)).Success)
             {
+                // Эта строка повторяется при повороте экрана, поэтому отсчёт начинаем только один раз за сеанс.
+                if (iphoneStreamStart == DateTime.MinValue)
+                {
+                    iphoneStreamStart = DateTime.Now;
+                    iphoneVideoJumps = iphoneAudioJumps = 0;
+                }
                 string codec = m.Groups[1].Value == "h265" ? "HEVC" : "H.264";
                 SetStatus("Идёт трансляция", (device.Length > 0 ? device + " · " : "") + m.Groups[2].Value + "×" + m.Groups[3].Value + " · " + codec
                     + "\nОкно с картинкой не сворачивайте — OBS перестанет его видеть.", Color.ForestGreen);
             }
             else if (line.Contains("Connection closed on socket") || line.Contains("Output window was closed"))
             {
+                LogIphoneSmoothness("сеанс окончен");
+                iphoneStreamStart = DateTime.MinValue;
                 device = "";
                 SetWaiting();
             }
@@ -473,6 +634,8 @@ namespace PhoneCast
         async void SaveLogClicked()
         {
             AppLog.Write("кнопка: Записать лог");
+            LogIphoneSmoothness("сейчас");
+            if (scrcpyProc != null) AppLog.Write("Android сейчас: " + FpsSummary());
             using (SaveFileDialog d = new SaveFileDialog())
             {
                 d.Title = "Куда сохранить лог PhoneCast";

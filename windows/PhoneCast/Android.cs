@@ -62,7 +62,7 @@ namespace PhoneCast
                 if (v != null) return v;
             }
             catch { }
-            return new Version(0, 0);
+            return new Version(0, 0, 0);
         }
 
         public static Version ParseVersion(string text)
@@ -97,8 +97,10 @@ namespace PhoneCast
             using (Process p = new Process())
             {
                 p.StartInfo = psi;
-                p.OutputDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data != null) lock (sb) sb.AppendLine(e.Data); };
-                p.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data != null) lock (sb) sb.AppendLine(e.Data); };
+                System.Threading.ManualResetEvent eofOut = new System.Threading.ManualResetEvent(false);
+                System.Threading.ManualResetEvent eofErr = new System.Threading.ManualResetEvent(false);
+                p.OutputDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data == null) eofOut.Set(); else lock (sb) sb.AppendLine(e.Data); };
+                p.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data == null) eofErr.Set(); else lock (sb) sb.AppendLine(e.Data); };
                 p.Start();
                 p.BeginOutputReadLine();
                 p.BeginErrorReadLine();
@@ -107,13 +109,23 @@ namespace PhoneCast
                     try { p.Kill(); } catch { }
                     lock (sb) sb.AppendLine("(превышено время ожидания)");
                 }
-                else p.WaitForExit();
+                else
+                {
+                    // Дочитываем вывод, но не дольше двух секунд: WaitForExit() без срока ждал бы конца потоков,
+                    // а их может удерживать открытыми фоновый процесс adb, запущенный этой же командой.
+                    eofOut.WaitOne(2000);
+                    eofErr.WaitOne(2000);
+                }
             }
             lock (sb) return sb.ToString();
         }
 
+        /// <summary>Программа закрывается: новые команды adb не запускаем, чтобы не оживить его фоновый процесс.</summary>
+        public static volatile bool ShuttingDown;
+
         public static string Run(string args, int timeoutMs)
         {
+            if (ShuttingDown && args != "kill-server") return "";
             return RunProcess(Path.Combine(Scrcpy.Dir, "adb.exe"), args, timeoutMs);
         }
 
@@ -161,6 +173,28 @@ namespace PhoneCast
             return list;
         }
 
+        /// <summary>
+        /// Серийный номер готового устройства с данным IP-адресом (только что сопряжённый телефон), иначе null.
+        /// Устройство по Wi‑Fi значится либо как «IP:порт», либо под именем своей службы в сети.
+        /// </summary>
+        public static string FindByHost(string host)
+        {
+            List<MdnsService> services = Services();
+            foreach (MdnsService s in services)
+            {
+                if (s.IsPairing || s.Host != host) continue;
+                string ignored;
+                Connect(s.Address, out ignored);
+            }
+            foreach (string d in Devices())
+            {
+                if (d.StartsWith(host + ":", StringComparison.Ordinal)) return d;
+                foreach (MdnsService s in services)
+                    if (!s.IsPairing && s.Host == host && d.StartsWith(s.Name, StringComparison.Ordinal)) return d;
+            }
+            return null;
+        }
+
         /// <summary>Подключается ко всем уже сопряжённым телефонам, которые видны в сети, и возвращает готовые устройства.</summary>
         public static List<string> ConnectKnown()
         {
@@ -178,56 +212,90 @@ namespace PhoneCast
 
     partial class MainForm
     {
-        const int AndroidSectionHeight = 208;
+        const int AndroidSectionHeight = 206;
 
         Label androidStatus;
-        Button btnAndroidConnect, btnAndroidStart, btnAndroidObs, btnScrcpyUpdate;
+        Button btnAndroidConnect, btnAndroidStart, btnAndroidObs, btnAndroidSettings;
+        Label androidSummary;
+        LinkLabel btnScrcpyUpdate;
         Process scrcpyProc;
         StreamWriter scrcpyLog;
         string androidDevice = "";
         string lastScrcpyError = "";
+        bool deviceLost;          // scrcpy сообщил, что телефон пропал (а не окно закрыли)
+        int androidSession;       // растёт при каждом запуске и остановке: отложенные продолжения сверяются с ним
+        string preferredSerial;   // телефон, выбранный при сопряжении или использованный в прошлый раз
+        bool androidWanted;       // пользователь включил вывод экрана и не выключал его
+        int reconnectAttempt;
+        const int ReconnectAttempts = 5;
 
         void BuildAndroidSection(int top)
         {
-            Label line = new Label();
-            line.BorderStyle = BorderStyle.Fixed3D;
-            line.SetBounds(16, top - 2, 408, 2);
-
-            Label title = new Label();
-            title.Text = "Android";
-            title.Font = new Font("Segoe UI Semibold", 13f);
-            title.SetBounds(16, top + 8, 408, 30);
+            GroupBox box = new GroupBox();
+            box.Text = "Android";
+            box.Font = new Font("Segoe UI Semibold", 10f);
+            box.SetBounds(12, top, 436, AndroidSectionHeight);
+            Font normal = Font;
 
             androidStatus = new Label();
+            androidStatus.Font = normal;
             androidStatus.ForeColor = SystemColors.GrayText;
-            androidStatus.SetBounds(17, top + 40, 408, 40);
+            androidStatus.SetBounds(13, 26, 412, 40);
 
+            // шаги слева направо: подключить (один раз) → вывести экран → добавить в OBS
             btnAndroidConnect = new Button();
+            btnAndroidConnect.Font = normal;
             btnAndroidConnect.Text = "Подключить телефон";
-            btnAndroidConnect.SetBounds(16, top + 84, 200, 36);
+            btnAndroidConnect.SetBounds(12, 70, 202, 36);
             btnAndroidConnect.Click += delegate { ConnectAndroid(); };
 
             btnAndroidStart = new Button();
+            btnAndroidStart.Font = normal;
             btnAndroidStart.Text = "Вывод экрана";
-            btnAndroidStart.SetBounds(224, top + 84, 200, 36);
+            btnAndroidStart.SetBounds(222, 70, 202, 36);
             btnAndroidStart.Click += delegate { ToggleAndroid(); };
 
             btnAndroidObs = new Button();
+            btnAndroidObs.Font = normal;
             btnAndroidObs.Text = "Добавить Android в OBS";
-            btnAndroidObs.SetBounds(16, top + 126, 200, 30);
+            btnAndroidObs.SetBounds(222, 112, 202, 30);
             btnAndroidObs.Click += delegate { AddToObsClicked(btnAndroidObs, true); };
 
-            btnScrcpyUpdate = new Button();
+            btnAndroidSettings = new Button();
+            btnAndroidSettings.Font = normal;
+            btnAndroidSettings.Text = "Настройки";
+            btnAndroidSettings.SetBounds(12, 112, 202, 30);
+            btnAndroidSettings.Click += delegate
+            {
+                AppLog.Write("кнопка: Настройки Android");
+                if (!SettingsDialogs.ShowAndroid(this)) return;
+                AppLog.Write("настройки: " + Settings.Dump());
+                androidSummary.Text = Settings.AndroidSummary();
+                // Настройки действуют с запуска вывода: если он идёт, перезапускаем его.
+                if (scrcpyProc != null) { StopAndroid(); EnsureFirewall(); StartAndroid(); }
+            };
+
+            androidSummary = new Label();
+            androidSummary.Font = normal;
+            androidSummary.ForeColor = SystemColors.GrayText;
+            androidSummary.SetBounds(13, 150, 412, 22);
+            androidSummary.Text = Settings.AndroidSummary();
+
+            // второстепенное — ссылками, чтобы не спорило с основными кнопками
+            btnScrcpyUpdate = new LinkLabel();
+            btnScrcpyUpdate.Font = normal;
             btnScrcpyUpdate.Text = "Проверить обновление";
-            btnScrcpyUpdate.SetBounds(224, top + 126, 200, 30);
-            btnScrcpyUpdate.Click += delegate { UpdateScrcpyClicked(); };
+            btnScrcpyUpdate.SetBounds(13, 176, 200, 22);
+            btnScrcpyUpdate.LinkClicked += delegate { UpdateScrcpyClicked(); };
 
             LinkLabel miracast = new LinkLabel();
-            miracast.Text = "Без настройки телефона (Miracast, задержка около секунды)";
-            miracast.SetBounds(17, top + 166, 408, 22);
+            miracast.Font = normal;
+            miracast.Text = "Без настройки (Miracast)";
+            miracast.SetBounds(222, 176, 204, 22);
             miracast.LinkClicked += delegate { OpenMiracastReceiver(); };
 
-            Controls.AddRange(new Control[] { line, title, androidStatus, btnAndroidConnect, btnAndroidStart, btnAndroidObs, btnScrcpyUpdate, miracast });
+            box.Controls.AddRange(new Control[] { androidStatus, btnAndroidConnect, btnAndroidStart, btnAndroidObs, btnAndroidSettings, androidSummary, btnScrcpyUpdate, miracast });
+            Controls.Add(box);
             RefreshAndroidIdle();
         }
 
@@ -267,55 +335,75 @@ namespace PhoneCast
         {
             AppLog.Write("кнопка: Подключить телефон");
             if (Scrcpy.Dir == null) return;
+            EnsureFirewall();
             using (ConnectForm f = new ConnectForm())
             {
-                if (f.ShowDialog(this) == DialogResult.OK) StartAndroid();
+                if (f.ShowDialog(this) != DialogResult.OK) return;
+                if (f.Serial != null) preferredSerial = f.Serial;
+                // Если вывод уже идёт или идёт переподключение — начинаем заново с выбранным телефоном.
+                if (scrcpyProc != null || androidWanted) { androidWanted = false; StopAndroid(); }
+                StartAndroid();
             }
         }
 
         void ToggleAndroid()
         {
             AppLog.Write("кнопка: " + btnAndroidStart.Text);
-            if (scrcpyProc != null) StopAndroid();
-            else StartAndroid();
+            if (scrcpyProc != null || androidWanted) { androidWanted = false; StopAndroid(); }
+            else { EnsureFirewall(); StartAndroid(); }
         }
 
         async void StartAndroid()
         {
             if (Scrcpy.Dir == null || scrcpyProc != null) return;
+            int session = ++androidSession;
+            androidWanted = true;
+            reconnectAttempt = 0;
             btnAndroidStart.Enabled = false;
             SetAndroidStatus("Ищу телефон в сети…", SystemColors.ControlText);
             List<string> devices;
             try { devices = await Task.Run(() => Adb.ConnectKnown()); }
             catch (Exception ex) { devices = new List<string>(); lastScrcpyError = ex.Message; AppLog.Write("поиск телефона: ошибка " + ex); }
             AppLog.Write("найдено устройств Android: " + devices.Count + (devices.Count > 0 ? " (" + string.Join(", ", devices.ToArray()) + ")" : ""));
-            btnAndroidStart.Enabled = true;
             if (IsDisposed) return;
+            btnAndroidStart.Enabled = true;
+            if (session != androidSession) return;   // за время поиска вывод остановили или запустили заново
             if (devices.Count == 0)
             {
+                androidWanted = false;
                 SetAndroidStatus("Телефон не найден. Проверьте, что на нём включена «Отладка по Wi‑Fi»\nи он в той же сети, или нажмите «Подключить телефон».", Color.DarkOrange);
                 return;
             }
-            RunScrcpy(devices[0]);
+            RunScrcpy(PickDevice(devices));
+        }
+
+        /// <summary>Из нескольких устройств берём выбранное при сопряжении или использованное в прошлый раз.</summary>
+        string PickDevice(List<string> devices)
+        {
+            if (preferredSerial != null && devices.Contains(preferredSerial)) return preferredSerial;
+            return devices[0];
         }
 
         void RunScrcpy(string serial)
         {
+            if (scrcpyProc != null) return;   // вывод уже идёт — второй экземпляр не нужен
+            preferredSerial = serial;
             androidDevice = "";
             lastScrcpyError = "";
+            deviceLost = false;
+            ResetFps();
             try
             {
                 string logPath = Path.Combine(dir, "scrcpy.log");
+                string prevPath = Path.Combine(dir, "scrcpy.prev.log");
+                if (File.Exists(logPath)) { File.Delete(prevPath); File.Move(logPath, prevPath); }
                 scrcpyLog = new StreamWriter(new FileStream(logPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite), new UTF8Encoding(false));
                 scrcpyLog.AutoFlush = true;
             }
             catch { scrcpyLog = null; }
 
             // Настройки на минимальную задержку: без буферов видео, 60 к/с, высокий битрейт для локальной сети.
-            string args = "--serial=" + serial
-                + " --window-title=\"" + AndroidWindowTitle + "\""
-                + " --max-fps=60 --video-bit-rate=16M --video-buffer=0 --audio-buffer=40"
-                + " --disable-screensaver";
+            string args = Settings.ScrcpyArgs(serial, AndroidWindowTitle);
             AppLog.Write("scrcpy " + args);
             ProcessStartInfo psi = new ProcessStartInfo(Path.Combine(Scrcpy.Dir, "scrcpy.exe"), args);
             psi.UseShellExecute = false;
@@ -330,12 +418,27 @@ namespace PhoneCast
             Process p = new Process();
             p.StartInfo = psi;
             p.EnableRaisingEvents = true;
-            p.OutputDataReceived += delegate(object s, DataReceivedEventArgs e) { OnScrcpyLine(p, e.Data); };
-            p.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e) { OnScrcpyLine(p, e.Data); };
-            p.Exited += delegate { OnScrcpyExited(p); };
+            // Событие Exited может прийти раньше последних строк вывода (в том числе «Device disconnected»),
+            // поэтому перед разбором завершения ждём конца обоих потоков, но не дольше пары секунд.
+            System.Threading.ManualResetEvent eofOut = new System.Threading.ManualResetEvent(false);
+            System.Threading.ManualResetEvent eofErr = new System.Threading.ManualResetEvent(false);
+            p.OutputDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data == null) eofOut.Set(); else OnScrcpyLine(p, e.Data); };
+            p.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data == null) eofErr.Set(); else OnScrcpyLine(p, e.Data); };
+            p.Exited += delegate
+            {
+                // При остановке по кнопке это событие приходит прямо в потоке окна, и процесс уже не текущий:
+                // ждать нечего, иначе окно замирало бы на несколько секунд.
+                if (stopping || !ReferenceEquals(scrcpyProc, p)) return;
+                eofOut.WaitOne(1500);
+                eofErr.WaitOne(1500);
+                OnScrcpyExited(p);
+            };
             try { p.Start(); }
             catch (Exception ex)
             {
+                androidWanted = false;
+                CloseScrcpyLog();
+                RefreshAndroidIdle();
                 SetAndroidStatus("Не удалось запустить scrcpy: " + ex.Message, Color.Firebrick);
                 return;
             }
@@ -350,9 +453,61 @@ namespace PhoneCast
         static readonly Regex ReScrcpyDevice = new Regex(@"INFO: Device: (.+)$");
         static readonly Regex ReScrcpyTexture = new Regex(@"INFO: (?:Initial texture|Texture): (\d+)x(\d+)");
 
+        // ---------- учёт частоты кадров (scrcpy --print-fps печатает её раз в секунду) ----------
+
+        static readonly Regex ReScrcpyFps = new Regex(@"INFO: (\d+) fps(?: \(\+(\d+) frames skipped\))?");
+        readonly object fpsGate = new object();
+        int fpsSeconds, fpsSum, fpsMin, fpsDips, fpsSkipped, fpsTarget;
+
+        void ResetFps()
+        {
+            lock (fpsGate)
+            {
+                fpsSeconds = fpsSum = fpsDips = fpsSkipped = 0;
+                fpsMin = int.MaxValue;
+                fpsTarget = Settings.AndroidFps();
+            }
+        }
+
+        /// <summary>
+        /// Строку с частотой кадров учитывает в статистике и возвращает true (в общий журнал каждую секунду
+        /// не пишем). В журнал попадают только провалы: меньше 85% от заданной частоты или пропущенные кадры.
+        /// На неподвижной картинке телефон кадры не шлёт, поэтому совсем низкие значения провалом не считаем.
+        /// </summary>
+        bool TrackFps(string line)
+        {
+            Match m = ReScrcpyFps.Match(line);
+            if (!m.Success) return false;
+            int fps = int.Parse(m.Groups[1].Value);
+            int skipped = m.Groups[2].Success ? int.Parse(m.Groups[2].Value) : 0;
+            bool dip;
+            lock (fpsGate)
+            {
+                fpsSeconds++;
+                fpsSum += fps;
+                if (fps < fpsMin) fpsMin = fps;
+                fpsSkipped += skipped;
+                dip = skipped > 0 || (fps < fpsTarget * 85 / 100 && fps > fpsTarget * 30 / 100);
+                if (dip) fpsDips++;
+            }
+            if (dip) AppLog.Write("scrcpy: провал частоты кадров: " + fps + " из " + fpsTarget + (skipped > 0 ? ", пропущено кадров на компьютере: " + skipped : ""));
+            return true;
+        }
+
+        string FpsSummary()
+        {
+            lock (fpsGate)
+            {
+                if (fpsSeconds == 0) return "частота кадров: нет данных";
+                return "частота кадров за " + fpsSeconds + " с: средняя " + (fpsSum / fpsSeconds) + ", минимум " + fpsMin
+                    + ", секунд с провалом " + fpsDips + ", пропущено кадров на компьютере " + fpsSkipped + " (цель " + fpsTarget + ")";
+            }
+        }
+
         void OnScrcpyLine(Process p, string line)
         {
             if (line == null) return;
+            if (!TrackFps(line)) AppLog.Write("scrcpy: " + line);
             StreamWriter w = scrcpyLog;
             if (w != null) { try { lock (w) w.WriteLine(line); } catch { } }
             if (stopping || IsDisposed) return;
@@ -365,10 +520,12 @@ namespace PhoneCast
                     if ((m = ReScrcpyDevice.Match(line)).Success) androidDevice = m.Groups[1].Value.Trim();
                     else if ((m = ReScrcpyTexture.Match(line)).Success)
                     {
+                        reconnectAttempt = 0;
                         SetAndroidStatus("Идёт трансляция" + (androidDevice.Length > 0 ? ": " + androidDevice : "")
                             + "\n" + m.Groups[1].Value + "×" + m.Groups[2].Value + " · окно не сворачивайте, OBS перестанет его видеть.", Color.ForestGreen);
                     }
-                    else if (line.StartsWith("ERROR:")) { lastScrcpyError = line.Substring(6).Trim(); AppLog.Write("scrcpy: " + line); }
+                    else if (line.StartsWith("ERROR:")) lastScrcpyError = line.Substring(6).Trim();
+                    else if (line.IndexOf("Device disconnected", StringComparison.Ordinal) >= 0) deviceLost = true;
                 });
             }
             catch { }
@@ -382,15 +539,50 @@ namespace PhoneCast
                 BeginInvoke((MethodInvoker)delegate
                 {
                     if (scrcpyProc != p) return;
-                    AppLog.Write("scrcpy завершился");
+                    AppLog.Write("scrcpy завершился" + (deviceLost ? " (телефон пропал)" : "") + "; " + FpsSummary());
                     scrcpyProc = null;
                     CloseScrcpyLog();
+                    // reconnectAttempt > 0 значит «мы ещё внутри переподключения»: счётчик обнуляется только
+                    // когда пошла картинка. Без этого повторный запуск, упавший с обычной ошибкой (adb ещё
+                    // числит пропавший телефон подключённым), обрывал бы попытки после первой же.
+                    if (androidWanted && (deviceLost || reconnectAttempt > 0) && reconnectAttempt < ReconnectAttempts)
+                    {
+                        Reconnect();
+                        return;
+                    }
+                    androidWanted = false;
                     RefreshAndroidIdle();
-                    if (lastScrcpyError.Length > 0)
-                        SetAndroidStatus("Трансляция прервалась: " + lastScrcpyError, Color.Firebrick);
+                    if (deviceLost || reconnectAttempt > 0)
+                        SetAndroidStatus("Связь с телефоном потеряна. Проверьте Wi‑Fi и «Отладку по Wi‑Fi» на телефоне\nи нажмите «Вывод экрана».", Color.Firebrick);
+                    else if (lastScrcpyError.Length > 0)
+                        SetAndroidStatus("Вывод экрана прервался: " + lastScrcpyError, Color.Firebrick);
                 });
             }
             catch { }
+        }
+
+        /// <summary>Телефон пропал посреди вывода: несколько раз пробуем найти его снова.</summary>
+        async void Reconnect()
+        {
+            int session = androidSession;
+            while (androidWanted && session == androidSession && scrcpyProc == null && reconnectAttempt < ReconnectAttempts && !IsDisposed)
+            {
+                reconnectAttempt++;
+                btnAndroidStart.Text = "Остановить вывод";
+                SetAndroidStatus("Связь с телефоном потеряна. Переподключаюсь, попытка " + reconnectAttempt + " из " + ReconnectAttempts + "…", Color.DarkOrange);
+                await Task.Delay(3000);
+                if (!androidWanted || session != androidSession || IsDisposed || scrcpyProc != null) return;
+                List<string> devices;
+                try { devices = await Task.Run(() => Adb.ConnectKnown()); }
+                catch (Exception ex) { devices = new List<string>(); AppLog.Write("переподключение: ошибка " + ex.Message); }
+                if (!androidWanted || session != androidSession || IsDisposed || scrcpyProc != null) return;
+                AppLog.Write("переподключение: найдено устройств " + devices.Count);
+                if (devices.Count > 0) { RunScrcpy(PickDevice(devices)); return; }
+            }
+            if (IsDisposed || session != androidSession || scrcpyProc != null || !androidWanted) return;
+            androidWanted = false;
+            RefreshAndroidIdle();
+            SetAndroidStatus("Связь с телефоном потеряна, переподключиться не удалось.\nПроверьте Wi‑Fi и «Отладку по Wi‑Fi» на телефоне и нажмите «Вывод экрана».", Color.Firebrick);
         }
 
         void CloseScrcpyLog()
@@ -402,6 +594,7 @@ namespace PhoneCast
 
         void StopAndroid()
         {
+            androidSession++;   // отменяет отложенные поиск телефона и переподключение
             Process p = scrcpyProc;
             scrcpyProc = null;
             if (p != null)
@@ -412,6 +605,7 @@ namespace PhoneCast
             CloseScrcpyLog();
             if (stopping)
             {
+                Adb.ShuttingDown = true;
                 // Фоновый процесс adb держит файлы открытыми и мешает обновлению и удалению папки.
                 if (Scrcpy.Dir != null)
                 {
@@ -432,7 +626,7 @@ namespace PhoneCast
             try
             {
                 ScrcpyRelease latest = await Task.Run(() => ScrcpyUpdater.Latest());
-                Version current = Scrcpy.Dir != null ? Scrcpy.Version : new Version(0, 0);
+                Version current = Scrcpy.Dir != null ? Scrcpy.Version : new Version(0, 0, 0);
                 AppLog.Write("обновление scrcpy: установлена " + current + ", последняя " + latest.Version);
                 if (latest.Version <= current)
                 {

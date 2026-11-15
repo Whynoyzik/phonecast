@@ -1,0 +1,184 @@
+// Настройки программы: хранение в PhoneCast.ini и перевод в параметры UxPlay и scrcpy.
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+
+namespace PhoneCast
+{
+    static class Settings
+    {
+        static readonly Dictionary<string, string> values = new Dictionary<string, string>();
+        static string path;
+
+        static readonly string[,] Defaults = {
+            // iPhone
+            { "iphone.mode", "0" },        // 0 — HEVC, родное разрешение; 1 — H.264, высота 1080
+            { "iphone.fps", "60" },
+            // auto — выбор GStreamer (Direct3D 12): больше памяти, но ровная картинка. По умолчанию.
+            // d3d11 — экономит ~150 МБ памяти, но на живом iPhone дал рывки: за 3 минуты 38 скачков времени
+            // прихода кадров против 0 у auto (сравнение 15.11.2026 на одном ноутбуке). Оставлен как опыт.
+            { "iphone.decoder", "auto" },
+            { "iphone.audio", "1" },
+            { "iphone.fullscreen", "0" },
+            { "iphone.autostart", "0" },
+            // Android
+            { "android.size", "0" },       // наибольшая сторона в пикселях, 0 — родное разрешение
+            { "android.fps", "60" },
+            { "android.bitrate", "16" },   // Мбит/с
+            { "android.codec", "h264" },
+            { "android.audio", "1" },
+            { "android.audiodup", "0" },   // звук остаётся и на телефоне
+            { "android.audiobuf", "40" },  // мс
+            { "android.control", "1" },
+            { "android.screenoff", "0" },
+            { "android.touches", "0" },
+            { "android.borderless", "0" },
+            { "android.ontop", "0" },
+            // общее
+            { "firewall.declined", "0" },  // пользователь отказался от разрешения в брандмауэре — больше не спрашиваем
+        };
+
+        public static void Load(string dir)
+        {
+            path = Path.Combine(dir, "PhoneCast.ini");
+            values.Clear();
+            for (int i = 0; i < Defaults.GetLength(0); i++) values[Defaults[i, 0]] = Defaults[i, 1];
+            try
+            {
+                foreach (string line in File.ReadAllLines(path))
+                {
+                    int eq = line.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string key = line.Substring(0, eq).Trim(), value = line.Substring(eq + 1).Trim();
+                    if (key == "mode") key = "iphone.mode";   // файл от версий до 0.4
+                    if (values.ContainsKey(key)) values[key] = value;
+                }
+            }
+            catch { }
+        }
+
+        public static void Save()
+        {
+            try
+            {
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < Defaults.GetLength(0); i++) sb.Append(Defaults[i, 0]).Append('=').Append(values[Defaults[i, 0]]).Append("\r\n");
+                File.WriteAllText(path, sb.ToString());
+            }
+            catch { }
+        }
+
+        public static string Get(string key) { return values[key]; }
+
+        public static string Default(string key)
+        {
+            for (int i = 0; i < Defaults.GetLength(0); i++) if (Defaults[i, 0] == key) return Defaults[i, 1];
+            return "";
+        }
+
+        /// <summary>Значение из файла, если оно входит в разрешённый набор, иначе значение по умолчанию.</summary>
+        static string Allowed(string key, params string[] allowed)
+        {
+            string v = values[key];
+            if (Array.IndexOf(allowed, v) >= 0) return v;
+            for (int i = 0; i < Defaults.GetLength(0); i++) if (Defaults[i, 0] == key) return Defaults[i, 1];
+            return allowed[0];
+        }
+        public static void Set(string key, string value) { values[key] = value; }
+        public static bool On(string key) { return values[key] == "1"; }
+
+        public static int Int(string key)
+        {
+            int v;
+            if (int.TryParse(values[key], NumberStyles.Integer, CultureInfo.InvariantCulture, out v)) return v;
+            for (int i = 0; i < Defaults.GetLength(0); i++) if (Defaults[i, 0] == key) return int.Parse(Defaults[i, 1]);
+            return 0;
+        }
+
+        /// <summary>Все настройки одной строкой — для журнала.</summary>
+        public static string Dump()
+        {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < Defaults.GetLength(0); i++) sb.Append(Defaults[i, 0]).Append('=').Append(values[Defaults[i, 0]]).Append(' ');
+            return sb.ToString().Trim();
+        }
+
+        // ---------- iPhone (UxPlay) ----------
+
+        public static string UxplayArgs()
+        {
+            string fps = Allowed("iphone.fps", "60", "30");
+            StringBuilder a = new StringBuilder();
+            if (Int("iphone.mode") == 1)
+            {
+                // compliance=flexible: декодер H.264 отдаёт кадр сразу, не придерживая его в буфере
+                // переупорядочивания (иначе картинка отстаёт до секунды).
+                a.Append("-s 1920x1080@" + fps + " -vd \"d3d11h264dec compliance=flexible\"");
+            }
+            else
+            {
+                // Явный декодер Direct3D 11 занимает втрое меньше памяти (замер 15.11.2026: 88 МБ против 264 МБ),
+                // но на живой трансляции дал рывки, поэтому включается только настройкой.
+                // UxPlay сам подставит d3d11h264dec для запасного конвейера H.264.
+                a.Append("-h265 -s 2532x2532@" + fps);
+                if (Get("iphone.decoder") == "d3d11") a.Append(" -vd d3d11h265dec");
+            }
+            a.Append(" -fps " + fps);
+            if (!On("iphone.audio")) a.Append(" -as 0");
+            if (On("iphone.fullscreen")) a.Append(" -fs");
+            return a.ToString();
+        }
+
+        /// <summary>Частота кадров Android, которая реально уйдёт в scrcpy (после проверки значения из файла).</summary>
+        public static int AndroidFps() { return int.Parse(Allowed("android.fps", "30", "60", "90", "120")); }
+
+        public static string IphoneSummary()
+        {
+            return (Int("iphone.mode") == 1 ? "H.264, высота 1080" : "HEVC, родное разрешение")
+                + " · " + Allowed("iphone.fps", "60", "30") + " к/с · звук " + (On("iphone.audio") ? "вкл" : "выкл");
+        }
+
+        // ---------- Android (scrcpy) ----------
+
+        public static string ScrcpyArgs(string serial, string windowTitle)
+        {
+            StringBuilder a = new StringBuilder();
+            a.Append("--serial=" + serial + " --window-title=\"" + windowTitle + "\"");
+            // Все значения берутся из разрешённых наборов: файл настроек не должен добавлять свои параметры.
+            a.Append(" --max-fps=" + Allowed("android.fps", "30", "60", "90", "120"));
+            a.Append(" --video-bit-rate=" + Allowed("android.bitrate", "4", "8", "16", "24", "32") + "M");
+            a.Append(" --video-codec=" + Allowed("android.codec", "h264", "h265", "av1"));
+            string size = Allowed("android.size", "0", "1920", "1280");
+            if (size != "0") a.Append(" --max-size=" + size);
+            // --print-fps: scrcpy раз в секунду сообщает частоту кадров; PhoneCast пишет в журнал провалы и итог.
+            a.Append(" --video-buffer=0 --disable-screensaver --print-fps");
+            if (On("android.audio"))
+            {
+                a.Append(" --audio-buffer=" + Allowed("android.audiobuf", "20", "40", "80"));
+                if (On("android.audiodup")) a.Append(" --audio-source=playback --audio-dup");
+            }
+            else a.Append(" --no-audio");
+            if (On("android.control"))
+            {
+                // Эти три возможности scrcpy разрешает только вместе с управлением телефоном.
+                a.Append(" --keep-active");
+                if (On("android.screenoff")) a.Append(" --turn-screen-off");
+                if (On("android.touches")) a.Append(" --show-touches");
+            }
+            else a.Append(" --no-control");
+            if (On("android.borderless")) a.Append(" --window-borderless");
+            if (On("android.ontop")) a.Append(" --always-on-top");
+            return a.ToString();
+        }
+
+        public static string AndroidSummary()
+        {
+            int size = int.Parse(Allowed("android.size", "0", "1920", "1280"));
+            return (size == 0 ? "родное разрешение" : "до " + size + " пикс.")
+                + " · " + AndroidFps() + " к/с · " + Allowed("android.bitrate", "4", "8", "16", "24", "32") + " Мбит/с · "
+                + Allowed("android.codec", "h264", "h265", "av1").ToUpperInvariant().Replace("H26", "H.26") + " · звук " + (On("android.audio") ? "вкл" : "выкл");
+        }
+    }
+}

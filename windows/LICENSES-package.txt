@@ -22,8 +22,19 @@ FFmpeg (библиотеки avcodec, avformat, avutil и другие) — де
   Лицензия: GNU GPL версии 3 (в сборке MSYS2).
   Исходный код: https://ffmpeg.org/download.html
 
-GLib, libplist, OpenSSL и прочие библиотеки из набора MSYS2/MinGW-w64
-  Лицензии: LGPL, Apache 2.0 и другие свободные лицензии.
+GLib, libplist, GnuTLS, libplacebo и другие библиотеки под LGPL
+  Лицензия: GNU LGPL версии 2.1 или новее (текст: LGPL-2.1.txt).
+
+OpenSSL — шифрование
+  Лицензия: Apache License 2.0 (текст: OpenSSL-Apache-2.0.txt).
+
+whisper.cpp и ggml — попадают в комплект как зависимости FFmpeg, программой не используются
+  Лицензия: MIT (текст: whisper.cpp-MIT.txt).
+
+SDL (в составе scrcpy)
+  Лицензия: zlib (текст: SDL-zlib.txt).
+
+Прочие библиотеки из набора MSYS2/MinGW-w64 — под своими свободными лицензиями.
   Сборки и исходные тексты всех пакетов: https://packages.msys2.org/
 
 Все двоичные файлы взяты без изменений из пакетов MSYS2 (окружение UCRT64), кроме uxplay.exe,

@@ -45,6 +45,11 @@ cp "$HERE/README-package.txt" "$OUT/Инструкция.txt"
 cp "$ROOT/third_party/uxplay/LICENSE" "$OUT/licenses/UxPlay-GPL-3.0.txt"
 cp "$HERE/uxplay-phonecast.patch" "$OUT/licenses/uxplay-phonecast.patch"
 cp "$HERE/LICENSES-package.txt" "$OUT/licenses/ЛИЦЕНЗИИ.txt"
+# Тексты лицензий библиотек из MSYS2, которые едут в runtime/bin (если пакет их поставил).
+copy_license() { [ -f "$1" ] && cp "$1" "$OUT/licenses/$2" || echo "нет текста лицензии: $1" >&2; }
+copy_license "$UCRT/share/licenses/glib2/COPYING"        "LGPL-2.1.txt"
+copy_license "$UCRT/share/licenses/openssl/LICENSE"      "OpenSSL-Apache-2.0.txt"
+copy_license "$UCRT/share/licenses/whisper.cpp/LICENSE"  "whisper.cpp-MIT.txt"
 
 # ---------- Android: scrcpy ----------
 DEFINE=""
@@ -59,6 +64,7 @@ else
   rm -f "$OUT/runtime/scrcpy/open_a_terminal_here.bat" "$OUT/runtime/scrcpy/scrcpy-noconsole.vbs" "$OUT/runtime/scrcpy/scrcpy-console.bat"
   basename "$SCRCPY" | sed 's/.*-v//' > "$OUT/runtime/scrcpy/version.txt"
   cp "$SCRCPY/LICENSE.txt" "$OUT/licenses/scrcpy-Apache-2.0.txt"
+  copy_license "$UCRT/share/licenses/SDL3/LICENSE.txt" "SDL-zlib.txt"
   echo "scrcpy: $(cat "$OUT/runtime/scrcpy/version.txt")"
 fi
 

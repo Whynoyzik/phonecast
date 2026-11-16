@@ -26,14 +26,8 @@ namespace PhoneCast
 
         public ConnectForm()
         {
-            Text = "Подключить телефон Android";
-            Font = new Font("Segoe UI", 9.5f);
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false;
-            MinimizeBox = false;
-            AutoScaleMode = AutoScaleMode.Dpi;
+            Ui.Dialog(this, "Подключить телефон Android");
             ClientSize = new Size(860, 560);
-            StartPosition = FormStartPosition.CenterParent;
             BackColor = Color.White;
 
             StepsPanel steps = new StepsPanel();
@@ -209,14 +203,8 @@ namespace PhoneCast
 
         public CodeForm(string knownAddress)
         {
-            Text = "Подключение по коду";
-            Font = new Font("Segoe UI", 9.5f);
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false;
-            MinimizeBox = false;
-            AutoScaleMode = AutoScaleMode.Dpi;
+            Ui.Dialog(this, "Подключение по коду");
             ClientSize = new Size(420, 236);
-            StartPosition = FormStartPosition.CenterParent;
 
             Label hint = new Label();
             hint.Text = "На телефоне: «Отладка по Wi‑Fi» → «Подключить устройство с помощью кода подключения». "

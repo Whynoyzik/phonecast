@@ -16,13 +16,7 @@ namespace PhoneCast
 
         public OptionsForm(string title)
         {
-            Text = title;
-            Font = new Font("Segoe UI", 9.5f);
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false;
-            MinimizeBox = false;
-            AutoScaleMode = AutoScaleMode.Dpi;
-            StartPosition = FormStartPosition.CenterParent;
+            Ui.Dialog(this, title);
         }
 
         public void AddHeader(string text)
@@ -75,8 +69,6 @@ namespace PhoneCast
             Controls.Add(l);
             y += height + 6;
         }
-
-        public void AddGap() { y += 8; }
 
         /// <summary>Флажки dependents доступны, только когда включён master.</summary>
         public void Depend(string master, params string[] dependents)

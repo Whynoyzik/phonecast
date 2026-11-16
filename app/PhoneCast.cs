@@ -592,13 +592,7 @@ namespace PhoneCast
 
             string uxplayArgs = Settings.UxplayArgs();
             AppLog.Write("uxplay " + uxplayArgs);
-            ProcessStartInfo psi = new ProcessStartInfo(UxplayPath, uxplayArgs);
-            psi.UseShellExecute = false;
-            psi.CreateNoWindow = true;
-            psi.RedirectStandardOutput = true;
-            psi.RedirectStandardError = true;
-            psi.StandardOutputEncoding = Encoding.UTF8;
-            psi.StandardErrorEncoding = Encoding.UTF8;
+            ProcessStartInfo psi = Proc.Captured(UxplayPath, uxplayArgs);
             psi.WorkingDirectory = dir;
             // Базовые настройки (имя, порты, vsync) лежат в uxplayrc рядом с программой.
             psi.EnvironmentVariables["UXPLAYRC"] = Path.Combine(dir, "uxplayrc");

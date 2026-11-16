@@ -521,13 +521,9 @@ requestAnimationFrame(draw);
         public LatencyForm(Func<MirrorWindow> find)
         {
             meter = new LatencyMeter(find);
-            Text = "Замер задержки (тестовая сборка)";
-            Font = new Font("Segoe UI", 9.5f);
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false;
-            AutoScaleMode = AutoScaleMode.Dpi;
+            Ui.Dialog(this, "Замер задержки (тестовая сборка)");
+            MinimizeBox = true;
             ClientSize = new Size(640, 420);
-            StartPosition = FormStartPosition.CenterParent;
 
             string ip = LatencyServer.LocalAddress();
             string url = ip != null ? "http://" + ip + ":" + LatencyCode.Port + "/" : null;

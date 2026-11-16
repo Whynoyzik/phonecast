@@ -86,13 +86,7 @@ namespace PhoneCast
     {
         public static string RunProcess(string exe, string args, int timeoutMs)
         {
-            ProcessStartInfo psi = new ProcessStartInfo(exe, args);
-            psi.UseShellExecute = false;
-            psi.CreateNoWindow = true;
-            psi.RedirectStandardOutput = true;
-            psi.RedirectStandardError = true;
-            psi.StandardOutputEncoding = Encoding.UTF8;
-            psi.StandardErrorEncoding = Encoding.UTF8;
+            ProcessStartInfo psi = Proc.Captured(exe, args);
             StringBuilder sb = new StringBuilder();
             using (Process p = new Process())
             {
@@ -407,16 +401,9 @@ namespace PhoneCast
             }
             catch { scrcpyLog = null; }
 
-            // Настройки на минимальную задержку: без буферов видео, 60 к/с, высокий битрейт для локальной сети.
             string args = Settings.ScrcpyArgs(serial, AndroidWindowTitle);
             AppLog.Write("scrcpy " + args);
-            ProcessStartInfo psi = new ProcessStartInfo(Path.Combine(Scrcpy.Dir, "scrcpy.exe"), args);
-            psi.UseShellExecute = false;
-            psi.CreateNoWindow = true;
-            psi.RedirectStandardOutput = true;
-            psi.RedirectStandardError = true;
-            psi.StandardOutputEncoding = Encoding.UTF8;
-            psi.StandardErrorEncoding = Encoding.UTF8;
+            ProcessStartInfo psi = Proc.Captured(Path.Combine(Scrcpy.Dir, "scrcpy.exe"), args);
             psi.WorkingDirectory = Scrcpy.Dir;
             psi.EnvironmentVariables["ADB"] = Path.Combine(Scrcpy.Dir, "adb.exe");
 

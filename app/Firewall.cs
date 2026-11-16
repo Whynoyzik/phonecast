@@ -6,7 +6,6 @@
 // контроля учётных записей (UAC).
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 
@@ -69,19 +68,7 @@ namespace PhoneCast
             string commands = "netsh advfirewall firewall delete rule name=\"" + rule + "\" & "
                 + "netsh advfirewall firewall add rule name=\"" + rule + "\" dir=in action=allow program=\"" + exePath
                 + "\" protocol=TCP localport=" + port + " enable=yes profile=any";
-            try
-            {
-                ProcessStartInfo psi = new ProcessStartInfo("cmd.exe", "/c \"" + commands + "\"");
-                psi.UseShellExecute = true;
-                psi.Verb = "runas";
-                psi.WindowStyle = ProcessWindowStyle.Hidden;
-                using (Process p = Process.Start(psi))
-                {
-                    if (p == null) return false;
-                    p.WaitForExit(20000);
-                }
-                return true;
-            }
+            try { return Proc.RunElevated(commands); }
             catch (Exception ex)
             {
                 AppLog.Write("брандмауэр: разрешение для замера не выдано: " + ex.Message);
@@ -109,20 +96,7 @@ namespace PhoneCast
                 commands.Add("netsh advfirewall firewall add rule name=\"" + RuleAndroid + "\" dir=in action=allow program=\"" + adbPath + "\" protocol=UDP enable=yes profile=any");
             }
             if (commands.Count == 0) return true;
-            try
-            {
-                // cmd /c "команда1 & команда2": внешняя пара кавычек нужна из-за кавычек внутри команд.
-                ProcessStartInfo psi = new ProcessStartInfo("cmd.exe", "/c \"" + string.Join(" & ", commands.ToArray()) + "\"");
-                psi.UseShellExecute = true;
-                psi.Verb = "runas";
-                psi.WindowStyle = ProcessWindowStyle.Hidden;
-                using (Process p = Process.Start(psi))
-                {
-                    if (p == null) return false;
-                    p.WaitForExit(20000);
-                }
-                return true;
-            }
+            try { return Proc.RunElevated(string.Join(" & ", commands.ToArray())); }
             catch (Exception ex)
             {
                 // Отказ в окне UAC приходит сюда как Win32Exception «Операция отменена пользователем».

@@ -6,18 +6,3 @@ dist/
 
 # Исходники UxPlay и scrcpy (отдельные проекты; наши правки к UxPlay — в uxplay/phonecast.patch)
 third_party/
-
-# Прежние версии: собственные приложения для Android и iOS
-legacy/android/.gradle/
-legacy/android/.idea/
-legacy/android/build/
-legacy/android/app/build/
-legacy/android/local.properties
-legacy/android/.kotlin/
-*.iml
-legacy/ios/PhoneCast.xcodeproj/
-legacy/ios/build/
-legacy/ios/Payload/
-legacy/ios/*.ipa
-legacy/ios/App/Info.plist
-legacy/ios/Broadcast/Info.plist

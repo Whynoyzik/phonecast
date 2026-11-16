@@ -12,6 +12,53 @@ index 97a1ba6..2820b6d 100644
                  pCurr->FirstGatewayAddress != NULL && 
                  wcsstr(pCurr->Description, L"Hyper-V") == NULL &&
                  wcsstr(pCurr->Description, L"Virtual") == NULL &&
+diff --git a/renderers/audio_renderer.c b/renderers/audio_renderer.c
+index c95b651..4520b7a 100644
+--- a/renderers/audio_renderer.c
++++ b/renderers/audio_renderer.c
+@@ -286,9 +286,20 @@ static void get_renderer_type(unsigned char *ct, int *id) {
+     }
+ }
+ 
++static gboolean audio_broken = FALSE;   /* PhoneCast patch: set when the audio sink reported an error */
++
+ void  audio_renderer_start(unsigned char *ct) {
+     int id = -1;
+     get_renderer_type(ct, &id);
++    if (id >= 0 && renderer && audio_broken && *ct == renderer->ct) {
++        /* PhoneCast patch: the sink failed earlier in this session; a new audio start is a chance to try again */
++        audio_broken = FALSE;
++        logger_log(logger, LOGGER_INFO, "PhoneCast: retrying audio output");
++        gst_element_set_state (renderer->pipeline, GST_STATE_PLAYING);
++        gst_audio_pipeline_base_time = gst_element_get_base_time(renderer->appsrc);
++        return;
++    }
++    audio_broken = FALSE;
+     if (id >= 0 && renderer) {
+         if(*ct != renderer->ct) {
+             gst_app_src_end_of_stream(GST_APP_SRC(renderer->appsrc));
+@@ -312,6 +323,7 @@ void audio_renderer_render_buffer(unsigned char* data, int *data_len, unsigned s
+     GstBuffer *buffer = NULL;
+ 
+     if (!render_audio) return;    /* do nothing unless render_audio == TRUE */
++    if (audio_broken) return;     /* PhoneCast patch: audio sink failed, see the bus callback */
+ 
+     GstClockTime pts = (GstClockTime) *ntp_time ;    /* now in nsecs */
+     //GstClockTimeDiff latency = GST_CLOCK_DIFF(gst_element_get_current_clock_time (renderer->appsrc), pts);
+@@ -419,9 +431,11 @@ static gboolean gstreamer_audio_pipeline_bus_callback(GstBus *bus, GstMessage *m
+         if (renderer->appsrc) {
+             gst_app_src_end_of_stream (GST_APP_SRC(renderer->appsrc));
+         }
+-        gst_bus_set_flushing(bus, TRUE);
+         gst_element_set_state (renderer->pipeline, GST_STATE_READY);
+-        g_main_loop_quit( (GMainLoop *) loop);
++        /* PhoneCast patch: a failing audio sink (for example headphones that were unplugged) must not
++         * end screen mirroring. Audio is switched off until the next audio start; video keeps running. */
++        audio_broken = TRUE;
++        logger_log(logger, LOGGER_INFO, "PhoneCast: audio output failed, mirroring continues without sound");
+ 	break;
+     }
+     case GST_MESSAGE_EOS:
 diff --git a/renderers/video_renderer.c b/renderers/video_renderer.c
 index b6c1f1c..75c3cab 100644
 --- a/renderers/video_renderer.c

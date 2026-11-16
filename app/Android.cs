@@ -129,7 +129,7 @@ namespace PhoneCast
             return RunProcess(Path.Combine(Scrcpy.Dir, "adb.exe"), args, timeoutMs);
         }
 
-        static readonly Regex ReService = new Regex(@"^(\S+)\s+(_adb-tls-(?:pairing|connect)\._tcp)\.?\s+(\S+:\d+)\s*$", RegexOptions.Multiline);
+        static readonly Regex ReService = new Regex(@"^(\S+)\s+(_adb-tls-(?:pairing|connect)\._tcp)\.?\s+(\S+:\d+)(?:\s.*)?$", RegexOptions.Multiline);
 
         /// <summary>Телефоны, которые объявляют себя в сети: ждут сопряжения или готовы к подключению.</summary>
         public static List<MdnsService> Services()
@@ -271,6 +271,7 @@ namespace PhoneCast
                 if (!SettingsDialogs.ShowAndroid(this)) return;
                 AppLog.Write("настройки: " + Settings.Dump());
                 androidSummary.Text = Settings.AndroidSummary();
+                RefreshProfile();
                 // Настройки действуют с запуска вывода: если он идёт, перезапускаем его.
                 if (scrcpyProc != null) { StopAndroid(); EnsureFirewall(); StartAndroid(); }
             };
@@ -327,7 +328,11 @@ namespace PhoneCast
             btnAndroidConnect.Enabled = true;
             btnAndroidStart.Enabled = true;
             btnAndroidStart.Text = "Вывод экрана";
-            SetAndroidStatus("Первый раз: «Подключить телефон». Дальше — сразу «Вывод экрана».", SystemColors.GrayText, false);
+            string known = Settings.Get("android.lastdevice");
+            if (known.Length > 0)
+                SetAndroidStatus("Телефон уже связан: " + known + ".\nНажмите «Вывод экрана» — QR-код сканировать не нужно.", Color.ForestGreen, false);
+            else
+                SetAndroidStatus("Первый раз: «Подключить телефон». Дальше — сразу «Вывод экрана».", SystemColors.GrayText, false);
             btnScrcpyUpdate.Text = UpdateButtonText();
         }
 
@@ -487,7 +492,9 @@ namespace PhoneCast
                 fpsSum += fps;
                 if (fps < fpsMin) fpsMin = fps;
                 fpsSkipped += skipped;
-                dip = skipped > 0 || (fps < fpsTarget * 85 / 100 && fps > fpsTarget * 30 / 100);
+                // Провал — заметно меньше заданной частоты (но не почти ноль: на неподвижной картинке телефон
+                // кадры не шлёт) или пачка кадров, пришедших разом (компьютер пропустил больше 5% кадров).
+                dip = skipped * 20 > fpsTarget || (fps < fpsTarget * 85 / 100 && fps > fpsTarget * 30 / 100);
                 if (dip) fpsDips++;
             }
             if (dip) AppLog.Write("scrcpy: провал частоты кадров: " + fps + " из " + fpsTarget + (skipped > 0 ? ", пропущено кадров на компьютере: " + skipped : ""));
@@ -521,6 +528,7 @@ namespace PhoneCast
                     else if ((m = ReScrcpyTexture.Match(line)).Success)
                     {
                         reconnectAttempt = 0;
+                        RememberDevice();
                         SetAndroidStatus("Идёт трансляция" + (androidDevice.Length > 0 ? ": " + androidDevice : "")
                             + "\n" + m.Groups[1].Value + "×" + m.Groups[2].Value + " · окно не сворачивайте, OBS перестанет его видеть.", Color.ForestGreen);
                     }
@@ -583,6 +591,19 @@ namespace PhoneCast
             androidWanted = false;
             RefreshAndroidIdle();
             SetAndroidStatus("Связь с телефоном потеряна, переподключиться не удалось.\nПроверьте Wi‑Fi и «Отладку по Wi‑Fi» на телефоне и нажмите «Вывод экрана».", Color.Firebrick);
+        }
+
+        /// <summary>Запоминает телефон, с которого пошла картинка, — для подсказки «Телефон уже связан».</summary>
+        void RememberDevice()
+        {
+            // «Модель телефона» → «Модель телефона»
+            string name = androidDevice;
+            if (name.StartsWith("[") && name.IndexOf("] ") > 0) name = name.Substring(name.IndexOf("] ") + 2);
+            name = name.Replace("\r", "").Replace("\n", "").Replace("=", "").Trim();
+            if (name.Length == 0 || name == Settings.Get("android.lastdevice")) return;
+            Settings.Set("android.lastdevice", name);
+            Settings.Save();
+            AppLog.Write("Android: запомнен телефон " + name);
         }
 
         void CloseScrcpyLog()

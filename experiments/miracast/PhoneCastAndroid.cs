@@ -2,7 +2,7 @@
 // Вместо штатного окна Windows «Беспроводной дисплей» принимает поток через Windows.Media.Miracast
 // и проигрывает его MediaPlayer в режиме реального времени (без буфера) в обычном окне,
 // которое удобно захватывать в OBS.
-// Сборка: ..\build-android.cmd (штатный csc .NET Framework, код в рамках C# 5).
+// Сборка: build.cmd в этой папке (штатный csc .NET Framework, код в рамках C# 5).
 using System;
 using System.Drawing;
 using System.IO;

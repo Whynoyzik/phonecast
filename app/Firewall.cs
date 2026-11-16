@@ -62,6 +62,33 @@ namespace PhoneCast
             catch { return false; }
         }
 
+        /// <summary>Разрешает программе принимать подключения на одном порту TCP (страница замера задержки).</summary>
+        public static bool AllowServer(string exePath, int port)
+        {
+            const string rule = "PhoneCast (замер задержки)";
+            string commands = "netsh advfirewall firewall delete rule name=\"" + rule + "\" & "
+                + "netsh advfirewall firewall add rule name=\"" + rule + "\" dir=in action=allow program=\"" + exePath
+                + "\" protocol=TCP localport=" + port + " enable=yes profile=any";
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo("cmd.exe", "/c \"" + commands + "\"");
+                psi.UseShellExecute = true;
+                psi.Verb = "runas";
+                psi.WindowStyle = ProcessWindowStyle.Hidden;
+                using (Process p = Process.Start(psi))
+                {
+                    if (p == null) return false;
+                    p.WaitForExit(20000);
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write("брандмауэр: разрешение для замера не выдано: " + ex.Message);
+                return false;
+            }
+        }
+
         /// <summary>
         /// Создаёт правила для перечисленных программ одним запуском с правами администратора.
         /// Возвращает false, если пользователь отказался в окне UAC или команда не выполнилась.

@@ -1,8 +1,8 @@
 #!/usr/bin/bash
 # Собирает переносимый архив PhoneCast: программа + UxPlay + GStreamer (+ scrcpy для Android).
-# Запуск:  MSYSTEM=UCRT64 C:/msys64/usr/bin/bash.exe -lc "cd ./PhoneCast/windows && bash make-package.sh <версия> [full|ios]"
+# Запуск:  MSYSTEM=UCRT64 C:/msys64/usr/bin/bash.exe -lc "cd ./PhoneCast && bash packaging/make-package.sh <версия> [full|ios]"
 #   full (по умолчанию) — iPhone и Android;  ios — только iPhone, без раздела Android и без scrcpy.
-# Результат: ../dist/PhoneCast/ и ../dist/PhoneCast-<версия>[-iOS].zip
+# Результат: dist/PhoneCast/ и dist/PhoneCast-<версия>[-iOS].zip в корне проекта
 set -euo pipefail
 
 VERSION="${1:-0.0.0}"
@@ -40,11 +40,11 @@ for dll in $(deps "$OUT/runtime/libexec/gstreamer-1.0/gst-plugin-scanner.exe"); 
   cp -n "$dll" "$OUT/runtime/libexec/gstreamer-1.0/"
 done
 
-cp "$HERE/uxplayrc" "$OUT/"
-cp "$HERE/README-package.txt" "$OUT/Инструкция.txt"
+cp "$ROOT/uxplay/uxplayrc" "$OUT/"
+cp "$HERE/user-guide.txt" "$OUT/Инструкция.txt"
 cp "$ROOT/third_party/uxplay/LICENSE" "$OUT/licenses/UxPlay-GPL-3.0.txt"
-cp "$HERE/uxplay-phonecast.patch" "$OUT/licenses/uxplay-phonecast.patch"
-cp "$HERE/LICENSES-package.txt" "$OUT/licenses/ЛИЦЕНЗИИ.txt"
+cp "$ROOT/uxplay/phonecast.patch" "$OUT/licenses/uxplay-phonecast.patch"
+cp "$HERE/licenses.txt" "$OUT/licenses/ЛИЦЕНЗИИ.txt"
 # Тексты лицензий библиотек из MSYS2, которые едут в runtime/bin (если пакет их поставил).
 copy_license() { [ -f "$1" ] && cp "$1" "$OUT/licenses/$2" || echo "нет текста лицензии: $1" >&2; }
 copy_license "$UCRT/share/licenses/glib2/COPYING"        "LGPL-2.1.txt"
@@ -52,10 +52,12 @@ copy_license "$UCRT/share/licenses/openssl/LICENSE"      "OpenSSL-Apache-2.0.txt
 copy_license "$UCRT/share/licenses/whisper.cpp/LICENSE"  "whisper.cpp-MIT.txt"
 
 # ---------- Android: scrcpy ----------
-DEFINE=""
+DEFS=""
 SUFFIX=""
+# Тестовая сборка (версия с «-test») получает замер задержки; в рабочей его кода нет вовсе.
+case "$VERSION" in *-test*) DEFS="TEST_BUILD;" ;; esac
 if [ "$VARIANT" = "ios" ]; then
-  DEFINE="/define:IOS_ONLY"
+  DEFS="${DEFS}IOS_ONLY;"
   SUFFIX="-iOS"
 else
   SCRCPY="$(ls -d "$ROOT"/third_party/scrcpy/scrcpy-win64-v* | sort -V | tail -1)"
@@ -69,9 +71,11 @@ else
 fi
 
 # ---------- сама программа ----------
+DEFINE=""
+[ -n "$DEFS" ] && DEFINE="/define:${DEFS%;}"
 FW='C:\Windows\Microsoft.NET\Framework64\v4.0.30319'
 WIN_OUT="$(cygpath -w "$OUT")"
-WIN_SRC="$(cygpath -w "$HERE/PhoneCast")"
+WIN_SRC="$(cygpath -w "$ROOT/app")"
 MSYS2_ARG_CONV_EXCL='*' "$(cygpath -u "$FW")/csc.exe" /nologo /codepage:65001 /target:winexe /optimize+ /platform:x64 $DEFINE \
   "/out:$WIN_OUT\\PhoneCast.exe" \
   /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll \

@@ -1,6 +1,6 @@
 // PhoneCast для Windows: оболочка над UxPlay (AirPlay-приёмник).
 // Запускает uxplay без консоли, показывает состояние, добавляет источник в OBS через obs-websocket.
-// Собирается штатным компилятором .NET Framework (см. ..\build.cmd), поэтому код в рамках C# 5.
+// Собирается штатным компилятором .NET Framework (см. build.cmd в корне проекта), поэтому код в рамках C# 5.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -104,6 +104,19 @@ namespace PhoneCast
                 System.IO.File.WriteAllText(args[1], text);
                 return;
             }
+#if TEST_BUILD
+            if (LatencyTests.Run(args)) return;
+            // Служебный режим: проверка рамки источника на работающем OBS (временная сцена, потом удаляется).
+            if (args.Length == 2 && args[0] == "--obs-frame-test")
+            {
+                string report;
+                try { report = ObsClient.FrameSelfTest(); }
+                catch (ObsUnavailableException) { report = "OBS недоступен (не запущен или выключен сервер WebSocket)"; }
+                catch (Exception ex) { report = "ERROR: " + ex; }
+                System.IO.File.WriteAllText(args[1], report, new System.Text.UTF8Encoding(true));
+                return;
+            }
+#endif
             bool first;
             using (Mutex m = new Mutex(true, "PhoneCast.SingleInstance", out first))
             {
@@ -234,10 +247,11 @@ namespace PhoneCast
             AutoScaleMode = AutoScaleMode.Dpi;
             // Окно из трёх блоков: «iPhone», «Android» и общая строка внизу — чтобы было видно, что к чему относится.
             const int iphoneHeight = 188;
+            const int profileRow = 40;   // строка «Профиль» над блоками
 #if IOS_ONLY
-            int footerTop = 8 + iphoneHeight + 10;
+            int footerTop = profileRow + 8 + iphoneHeight + 10;
 #else
-            int footerTop = 8 + iphoneHeight + 8 + AndroidSectionHeight + 10;
+            int footerTop = profileRow + 8 + iphoneHeight + 8 + AndroidSectionHeight + 10;
 #endif
             ClientSize = new Size(460, footerTop + 30 + 12);
             StartPosition = FormStartPosition.CenterScreen;
@@ -246,7 +260,7 @@ namespace PhoneCast
             GroupBox iphone = new GroupBox();
             iphone.Text = "iPhone";
             iphone.Font = new Font("Segoe UI Semibold", 10f);
-            iphone.SetBounds(12, 8, 436, iphoneHeight);
+            iphone.SetBounds(12, profileRow + 8, 436, iphoneHeight);
             Font normal = Font;
 
             status = new Label();
@@ -292,14 +306,16 @@ namespace PhoneCast
                 if (!SettingsDialogs.ShowIphone(this)) return;
                 AppLog.Write("настройки: " + Settings.Dump());
                 iphoneSummary.Text = Settings.IphoneSummary();
+                RefreshProfile();
                 if (proc != null) StartUxplay();   // перезапуск нужен, только если приём сейчас включён
             };
 
             iphone.Controls.AddRange(new Control[] { status, detail, btnRestart, btnObs, iphoneSummary, btnIphoneSettings });
             Controls.Add(iphone);
 #if !IOS_ONLY
-            BuildAndroidSection(8 + iphoneHeight + 8);
+            BuildAndroidSection(profileRow + 8 + iphoneHeight + 8);
 #endif
+            BuildProfileRow(10);
 
             // общее для обоих телефонов
             btnLog = new Button();
@@ -311,6 +327,23 @@ namespace PhoneCast
             logHint.Text = "Журнал работы — для разбора проблем";
             logHint.SetBounds(172, footerTop + 6, 280, 22);
             Controls.AddRange(new Control[] { btnLog, logHint });
+            LinkLabel help = new LinkLabel();
+            help.Text = "Нет картинки?";
+            help.TextAlign = ContentAlignment.MiddleRight;
+            help.SetBounds(332, footerTop + 4, 116, 22);
+            help.LinkClicked += delegate { ShowBlackScreenHelp(); };
+            Controls.Add(help);
+            logHint.SetBounds(172, footerTop + 6, 160, 22);
+            logHint.Text = "для разбора проблем";
+#if TEST_BUILD
+            // Только в тестовой сборке: в рабочей этой кнопки и самого замера нет.
+            Button btnLatency = new Button();
+            btnLatency.Text = "Замер задержки";
+            btnLatency.SetBounds(170, footerTop, 150, 30);
+            btnLatency.Click += delegate { OpenLatencyMeter(); };
+            Controls.Add(btnLatency);
+            logHint.Visible = false;
+#endif
 
             ContextMenuStrip menu = new ContextMenuStrip();
             menu.Items.Add("Открыть PhoneCast", null, delegate { RestoreFromTray(); });
@@ -333,6 +366,7 @@ namespace PhoneCast
             Shown += delegate
             {
                 ListenForSecondInstance();
+                WatchNetwork();
                 if (Settings.On("iphone.autostart")) { EnsureFirewall(); StartUxplay(); }
                 else SetIphoneOff();
             };
@@ -367,6 +401,58 @@ namespace PhoneCast
             t.Start();
         }
 
+        // ---------- смена сети ----------
+        // UxPlay объявляет себя телефонам на том адресе, который был у компьютера при запуске приёма.
+        // Если Wi‑Fi переподключился или адрес сменился, iPhone перестаёт видеть PhoneCast, пока приём
+        // не перезапустят. Делаем это сами — но только когда трансляция не идёт.
+
+        string lanAddresses = "";
+        System.Windows.Forms.Timer networkTimer;
+
+        static string LanAddresses()
+        {
+            List<string> list = new List<string>();
+            try
+            {
+                foreach (System.Net.NetworkInformation.NetworkInterface n in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (n.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) continue;
+                    if (n.NetworkInterfaceType != System.Net.NetworkInformation.NetworkInterfaceType.Ethernet
+                        && n.NetworkInterfaceType != System.Net.NetworkInformation.NetworkInterfaceType.Wireless80211) continue;
+                    if (n.GetIPProperties().GatewayAddresses.Count == 0) continue;
+                    foreach (System.Net.NetworkInformation.UnicastIPAddressInformation a in n.GetIPProperties().UnicastAddresses)
+                        if (a.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork) list.Add(a.Address.ToString());
+                }
+            }
+            catch { }
+            list.Sort();
+            return string.Join(",", list.ToArray());
+        }
+
+        void WatchNetwork()
+        {
+            lanAddresses = LanAddresses();
+            networkTimer = new System.Windows.Forms.Timer();
+            networkTimer.Interval = 4000;   // ждём, пока сеть устоится: событие приходит пачками
+            networkTimer.Tick += delegate
+            {
+                networkTimer.Stop();
+                string now = LanAddresses();
+                if (now == lanAddresses) return;
+                AppLog.Write("сеть: адреса изменились: [" + lanAddresses + "] -> [" + now + "]");
+                lanAddresses = now;
+                if (now.Length == 0) return;                                  // сети нет — перезапускать незачем
+                if (proc == null || iphoneStreamStart != DateTime.MinValue) return;   // приём выключен или идёт трансляция
+                AppLog.Write("iPhone: перезапускаю приём на новом адресе");
+                StartUxplay();
+            };
+            System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += delegate
+            {
+                if (stopping || IsDisposed) return;
+                try { BeginInvoke((MethodInvoker)delegate { networkTimer.Stop(); networkTimer.Start(); }); } catch { }
+            };
+        }
+
         // ---------- брандмауэр ----------
 
         /// <summary>
@@ -377,8 +463,11 @@ namespace PhoneCast
         {
             try
             {
-                if (Settings.On("firewall.declined")) return;
                 string adb = Scrcpy.Dir != null ? Path.Combine(Scrcpy.Dir, "adb.exe") : null;
+                // Отказ помним для конкретных программ: после обновления scrcpy путь к adb другой, и спросить нужно снова,
+                // иначе Windows покажет свой запрос, а «Отмена» в нём создаёт запрещающее правило.
+                string declineKey = (UxplayPath + "|" + adb).ToLowerInvariant().Replace("=", "");
+                if (Settings.Get("firewall.declined") == declineKey) return;
                 bool uxOk = !File.Exists(UxplayPath) || Firewall.IsAllowed(UxplayPath);
                 bool adbOk = adb == null || Firewall.IsAllowed(adb);
                 if (uxOk && adbOk) return;
@@ -391,7 +480,7 @@ namespace PhoneCast
                 if (answer != DialogResult.Yes)
                 {
                     AppLog.Write("брандмауэр: пользователь отказался");
-                    Settings.Set("firewall.declined", "1");
+                    Settings.Set("firewall.declined", declineKey);
                     Settings.Save();
                     return;
                 }
@@ -403,7 +492,7 @@ namespace PhoneCast
                 {
                     // Отказ в окне Windows, нет прав администратора или брандмауэром управляет другая программа:
                     // больше не спрашиваем, дальше Windows задаст свои вопросы сама.
-                    Settings.Set("firewall.declined", "1");
+                    Settings.Set("firewall.declined", declineKey);
                     Settings.Save();
                 }
             }
@@ -431,6 +520,23 @@ namespace PhoneCast
 
         const string IphoneOnText = "Включить приём iPhone";
         const string IphoneOffText = "Выключить приём iPhone";
+
+        void ShowBlackScreenHelp()
+        {
+            AppLog.Write("ссылка: Нет картинки?");
+            MessageBox.Show(this,
+                "Чёрный экран в отдельных приложениях — это защита, а не поломка.\n"
+                + "Netflix, Кинопоиск, Apple TV, банковские приложения и другие защищённые программы запрещают "
+                + "показывать себя на чужом экране: телефон сам отдаёт чёрную картинку. Со стороны компьютера это не обойти. "
+                + "Остальные приложения, игры и рабочий стол телефона показываются как обычно.\n\n"
+                + "Если картинки нет нигде:\n"
+                + "• iPhone: приём должен быть включён («Включить приём iPhone»), а на телефоне выбран PhoneCast в «Повторе экрана».\n"
+                + "• Android: на телефоне включена «Отладка по Wi‑Fi», нажата кнопка «Вывод экрана».\n"
+                + "• Телефон и компьютер в одной сети Wi‑Fi, VPN выключен на обоих.\n"
+                + "• В OBS: окно с экраном телефона не свёрнуто (перекрывать его можно).\n\n"
+                + "Не помогло — нажмите «Записать лог» и пришлите файл автору.",
+                "Нет картинки или чёрный экран", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
 
         void SetIphoneOff()
         {
@@ -573,6 +679,7 @@ namespace PhoneCast
         // Плавность iPhone: UxPlay (с патчем PhoneCast) пишет строку «timestamps jumped», когда кадры или звук
         // приходят рывком. Число таких строк за сеанс — объективная мера рывков (0–2 в минуту — норма).
         int iphoneVideoJumps, iphoneAudioJumps;
+        int ntpSendErrors;   // подряд идущие ошибки отправки запросов времени (пропала сеть)
         DateTime iphoneStreamStart = DateTime.MinValue;
 
         void LogIphoneSmoothness(string when)
@@ -593,6 +700,7 @@ namespace PhoneCast
             Match m;
             if (line.Contains("Initialized server socket"))
             {
+                ntpSendErrors = 0;
                 SetWaiting();
             }
             else if ((m = ReDevice.Match(line)).Success)
@@ -618,6 +726,21 @@ namespace PhoneCast
                 iphoneStreamStart = DateTime.MinValue;
                 device = "";
                 SetWaiting();
+            }
+            else if (line.Contains("raop_ntp error sending request"))
+            {
+                // Сетевой адаптер пропал (Wi‑Fi выключили, кабель вынули): UxPlay сам такого обрыва не замечает
+                // и держит последний кадр вечно. После нескольких ошибок подряд перезапускаем приём.
+                if (++ntpSendErrors == 6)
+                {
+                    AppLog.Write("iPhone: сеть пропала, перезапускаю приём");
+                    StartUxplay();
+                    SetStatus("Сеть пропала", "Приём iPhone перезапущен. Когда сеть вернётся, подключите телефон заново.", Color.DarkOrange);
+                }
+            }
+            else if (line.Contains("PhoneCast: audio output failed"))
+            {
+                SetStatus("Идёт трансляция без звука", "Устройство вывода звука на компьютере отключилось (наушники, колонки). Картинка продолжается;\nзвук вернётся при следующем подключении телефона.", Color.DarkOrange);
             }
             else if (line.Contains("client may be offline"))
             {
@@ -738,7 +861,8 @@ namespace PhoneCast
         static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
 
         /// <param name="android">true: окно scrcpy; его точное имя берётся из списка окон, который видит OBS.</param>
-        public static string AddSource(string name, string window, bool android)
+        /// <summary>Подключается к OBS на этом компьютере и проходит вход. Бросает ObsUnavailableException, если OBS не отвечает.</summary>
+        static ClientWebSocket Open()
         {
             int port = 4455;
             string password = "";
@@ -753,7 +877,8 @@ namespace PhoneCast
             }
             catch { }
 
-            using (ClientWebSocket ws = new ClientWebSocket())
+            ClientWebSocket ws = new ClientWebSocket();
+            try
             {
                 try
                 {
@@ -789,7 +914,19 @@ namespace PhoneCast
                     throw new Exception("OBS не принял пароль WebSocket.");
                 }
                 if (Convert.ToInt32(identified["op"]) != 2) throw new Exception("OBS не принял подключение.");
+                return ws;
+            }
+            catch
+            {
+                ws.Dispose();
+                throw;
+            }
+        }
 
+        public static string AddSource(string name, string window, bool android)
+        {
+            using (ClientWebSocket ws = Open())
+            {
                 Dictionary<string, object> settings = new Dictionary<string, object>();
                 settings["window"] = window;
                 settings["priority"] = 2;        // искать окно по имени процесса
@@ -813,22 +950,117 @@ namespace PhoneCast
                     data["inputSettings"] = settings;
                     Request(ws, "SetInputSettings", data);
                     if (android) PickWindow(ws, name, ":scrcpy.exe");
-                    return "Источник «" + name + "» уже есть в OBS — его настройки обновлены.";
+                    bool framed = FrameExisting(ws, name);
+                    return "Источник «" + name + "» уже есть в OBS — его настройки обновлены."
+                        + (framed ? "\n\nИсточнику задана постоянная рамка на его нынешнем месте: при повороте телефона картинка вписывается в неё и больше не «прыгает»." : "");
                 }
-                string scene = Convert.ToString(Request(ws, "GetCurrentProgramScene", null)["currentProgramSceneName"]);
+                string scene = CurrentScene(ws);
                 data["sceneName"] = scene;
                 data["inputName"] = name;
                 data["inputKind"] = "window_capture";
                 data["inputSettings"] = settings;
-                Request(ws, "CreateInput", data);
+                Dictionary<string, object> created = Request(ws, "CreateInput", data);
+                const string frameNote = "\n\nИсточник вписан в рамку во весь кадр: при повороте телефона картинка остаётся по центру и не «прыгает». Рамку можно двигать и растягивать в OBS как обычно.";
+                bool fitted = false;
+                try
+                {
+                    if (created.ContainsKey("sceneItemId")) { FitToCanvas(ws, scene, Convert.ToInt32(created["sceneItemId"])); fitted = true; }
+                }
+                catch (Exception ex) { AppLog.Write("OBS: рамку задать не удалось: " + ex.Message); }
                 if (android)
                 {
                     PickWindow(ws, name, ":scrcpy.exe");
                     return "Источник «" + name + "» добавлен в сцену «" + scene + "».\n\n"
-                        + "Картинка появится, когда идёт трансляция с Android. Звук телефона идёт этим же источником.";
+                        + "Картинка появится, когда идёт трансляция с Android. Звук телефона идёт этим же источником."
+                        + (fitted ? frameNote : "");
                 }
                 return "Источник «" + name + "» добавлен в сцену «" + scene + "».\n\n"
-                    + "Картинка появится, когда iPhone подключён. Звук телефона идёт этим же источником.";
+                    + "Картинка появится, когда iPhone подключён. Звук телефона идёт этим же источником."
+                    + (fitted ? frameNote : "");
+            }
+        }
+
+        /// <summary>Имя текущей сцены. Поле currentProgramSceneName в протоколе помечено устаревшим — берём sceneName.</summary>
+        static string CurrentScene(ClientWebSocket ws)
+        {
+            Dictionary<string, object> r = Request(ws, "GetCurrentProgramScene", null);
+            if (r.ContainsKey("sceneName") && r["sceneName"] != null) return Convert.ToString(r["sceneName"]);
+            return Convert.ToString(r["currentProgramSceneName"]);
+        }
+
+        // ---------- постоянная рамка источника ----------
+        // Окно с экраном телефона меняет размер при повороте, и источник в OBS «прыгал» бы вместе с ним.
+        // Рамка (bounds) фиксирует место: картинка любого размера вписывается в неё с сохранением пропорций.
+
+        static void SetBounds(ClientWebSocket ws, string scene, int itemId, double x, double y, double w, double h, int alignment)
+        {
+            Dictionary<string, object> t = new Dictionary<string, object>();
+            t["boundsType"] = "OBS_BOUNDS_SCALE_INNER";
+            t["boundsWidth"] = w;
+            t["boundsHeight"] = h;
+            t["boundsAlignment"] = 0;      // картинка по центру рамки
+            t["positionX"] = x;
+            t["positionY"] = y;
+            t["alignment"] = alignment;
+            Dictionary<string, object> d = new Dictionary<string, object>();
+            d["sceneName"] = scene;
+            d["sceneItemId"] = itemId;
+            d["sceneItemTransform"] = t;
+            Request(ws, "SetSceneItemTransform", d);
+        }
+
+        /// <summary>Новый источник: рамка во весь кадр OBS.</summary>
+        static void FitToCanvas(ClientWebSocket ws, string scene, int itemId)
+        {
+            Dictionary<string, object> v = Request(ws, "GetVideoSettings", null);
+            SetBounds(ws, scene, itemId, 0, 0, Convert.ToDouble(v["baseWidth"]), Convert.ToDouble(v["baseHeight"]), 5);   // 5 — левый верхний угол
+        }
+
+        /// <summary>
+        /// Уже существующий источник: если рамки нет, задаём её на том месте и того размера, как источник стоит сейчас,
+        /// чтобы не сломать раскладку пользователя. Если рамка уже есть — не трогаем.
+        /// </summary>
+        static bool FrameExisting(ClientWebSocket ws, string name)
+        {
+            try
+            {
+                string scene = CurrentScene(ws);
+                return FrameExistingIn(ws, scene, name);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write("OBS: рамку существующему источнику не задали: " + ex.Message);
+                return false;
+            }
+        }
+
+        static bool FrameExistingIn(ClientWebSocket ws, string scene, string name)
+        {
+            try
+            {
+                Dictionary<string, object> q = new Dictionary<string, object>();
+                q["sceneName"] = scene;
+                q["sourceName"] = name;
+                int itemId = Convert.ToInt32(Request(ws, "GetSceneItemId", q)["sceneItemId"]);
+                Dictionary<string, object> g = new Dictionary<string, object>();
+                g["sceneName"] = scene;
+                g["sceneItemId"] = itemId;
+                Dictionary<string, object> t = (Dictionary<string, object>)Request(ws, "GetSceneItemTransform", g)["sceneItemTransform"];
+                if (Convert.ToString(t["boundsType"]) != "OBS_BOUNDS_NONE") return false;
+                double w = Convert.ToDouble(t["width"]), h = Convert.ToDouble(t["height"]);
+                if (w < 2 || h < 2)
+                {
+                    FitToCanvas(ws, scene, itemId);   // картинки сейчас нет — размера источника не узнать
+                    return true;
+                }
+                SetBounds(ws, scene, itemId, Convert.ToDouble(t["positionX"]), Convert.ToDouble(t["positionY"]), w, h, Convert.ToInt32(t["alignment"]));
+                return true;
+            }
+            catch (Exception ex)
+            {
+                // источник есть в OBS, но не в текущей сцене, или OBS старой версии — рамка необязательна
+                AppLog.Write("OBS: рамку существующему источнику не задали: " + ex.Message);
+                return false;
             }
         }
 
@@ -854,6 +1086,128 @@ namespace PhoneCast
             Request(ws, "SetInputSettings", d);
             return true;
         }
+
+#if TEST_BUILD
+        /// <summary>
+        /// Проверка рамки на работающем OBS: всё делается во временной сцене с временным источником,
+        /// которые в конце удаляются; сцены пользователя не затрагиваются.
+        /// </summary>
+        public static string FrameSelfTest()
+        {
+            StringBuilder sb = new StringBuilder();
+            string scene = "PhoneCast-test-" + Guid.NewGuid().ToString("N").Substring(0, 6);
+            string src = scene + "-src";
+            using (ClientWebSocket ws = Open())
+            {
+                Dictionary<string, object> ver = Request(ws, "GetVersion", null);
+                sb.AppendLine("OBS " + ver["obsVersion"] + ", obs-websocket " + ver["obsWebSocketVersion"]);
+                Dictionary<string, object> v = Request(ws, "GetVideoSettings", null);
+                sb.AppendLine("canvas " + v["baseWidth"] + "x" + v["baseHeight"]);
+                Dictionary<string, object> d = new Dictionary<string, object>();
+                d["sceneName"] = scene;
+                Request(ws, "CreateScene", d);
+                try
+                {
+                    // 1) новый источник: рамка во весь кадр
+                    Dictionary<string, object> st = new Dictionary<string, object>();
+                    st["width"] = 300;
+                    st["height"] = 650;
+                    Dictionary<string, object> c = new Dictionary<string, object>();
+                    c["sceneName"] = scene;
+                    c["inputName"] = src;
+                    c["inputKind"] = "color_source_v3";
+                    c["inputSettings"] = st;
+                    int id = Convert.ToInt32(Request(ws, "CreateInput", c)["sceneItemId"]);
+                    FitToCanvas(ws, scene, id);
+                    sb.AppendLine("new source:      " + Describe(ws, scene, id));
+
+                    // 2) источник «повернули» (стал широким): рамка та же, картинка вписана
+                    st["width"] = 650;
+                    st["height"] = 300;
+                    Dictionary<string, object> u = new Dictionary<string, object>();
+                    u["inputName"] = src;
+                    u["inputSettings"] = st;
+                    Request(ws, "SetInputSettings", u);
+                    Thread.Sleep(400);
+                    sb.AppendLine("after rotation:  " + Describe(ws, scene, id));
+
+                    // 3) существующий источник без рамки, поставленный пользователем: рамка на его месте
+                    Dictionary<string, object> t = new Dictionary<string, object>();
+                    t["boundsType"] = "OBS_BOUNDS_NONE";
+                    t["positionX"] = 100.0;
+                    t["positionY"] = 50.0;
+                    t["scaleX"] = 0.5;
+                    t["scaleY"] = 0.5;
+                    Dictionary<string, object> sst = new Dictionary<string, object>();
+                    sst["sceneName"] = scene;
+                    sst["sceneItemId"] = id;
+                    sst["sceneItemTransform"] = t;
+                    Request(ws, "SetSceneItemTransform", sst);
+                    Thread.Sleep(300);
+                    sb.AppendLine("user layout:     " + Describe(ws, scene, id));
+                    sb.AppendLine("FrameExisting -> " + FrameExistingIn(ws, scene, src));
+                    sb.AppendLine("framed in place: " + Describe(ws, scene, id));
+                    sb.AppendLine("second call   -> " + FrameExistingIn(ws, scene, src) + " (ожидается False: рамка уже есть)");
+
+                    // 4) проверка захвата окна: набор настроек, который мы задаём, принят OBS
+                    Dictionary<string, object> ws2 = new Dictionary<string, object>();
+                    ws2["window"] = "PhoneCast Android:SDL_app:scrcpy.exe";
+                    ws2["priority"] = 2;
+                    ws2["method"] = 2;
+                    ws2["cursor"] = false;
+                    ws2["client_area"] = true;
+                    ws2["capture_audio"] = true;
+                    Dictionary<string, object> c2 = new Dictionary<string, object>();
+                    c2["sceneName"] = scene;
+                    c2["inputName"] = src + "-win";
+                    c2["inputKind"] = "window_capture";
+                    c2["inputSettings"] = ws2;
+                    Request(ws, "CreateInput", c2);
+                    Dictionary<string, object> gq = new Dictionary<string, object>();
+                    gq["inputName"] = src + "-win";
+                    Dictionary<string, object> got = (Dictionary<string, object>)Request(ws, "GetInputSettings", gq)["inputSettings"];
+                    StringBuilder keys = new StringBuilder();
+                    foreach (KeyValuePair<string, object> kv in got) keys.Append(kv.Key + "=" + kv.Value + " ");
+                    sb.AppendLine("window_capture settings kept: " + keys.ToString().Trim());
+                    Dictionary<string, object> dq = new Dictionary<string, object>();
+                    dq["inputName"] = src + "-win";
+                    Request(ws, "GetInputDefaultSettings", MakeKind("window_capture"));
+                    Dictionary<string, object> defs = (Dictionary<string, object>)Request(ws, "GetInputDefaultSettings", MakeKind("window_capture"))["defaultInputSettings"];
+                    StringBuilder dk = new StringBuilder();
+                    foreach (KeyValuePair<string, object> kv in defs) dk.Append(kv.Key + "=" + kv.Value + " ");
+                    sb.AppendLine("window_capture defaults: " + dk.ToString().Trim());
+                }
+                finally
+                {
+                    foreach (string n in new[] { src, src + "-win" })
+                    {
+                        try { Dictionary<string, object> r = new Dictionary<string, object>(); r["inputName"] = n; Request(ws, "RemoveInput", r); } catch { }
+                    }
+                    try { Dictionary<string, object> r = new Dictionary<string, object>(); r["sceneName"] = scene; Request(ws, "RemoveScene", r); sb.AppendLine("cleanup: временная сцена и источники удалены"); }
+                    catch (Exception ex) { sb.AppendLine("cleanup FAILED: " + ex.Message + " (сцена " + scene + ")"); }
+                }
+            }
+            return sb.ToString();
+        }
+
+        static Dictionary<string, object> MakeKind(string kind)
+        {
+            Dictionary<string, object> d = new Dictionary<string, object>();
+            d["inputKind"] = kind;
+            return d;
+        }
+
+        static string Describe(ClientWebSocket ws, string scene, int id)
+        {
+            Dictionary<string, object> g = new Dictionary<string, object>();
+            g["sceneName"] = scene;
+            g["sceneItemId"] = id;
+            Dictionary<string, object> t = (Dictionary<string, object>)Request(ws, "GetSceneItemTransform", g)["sceneItemTransform"];
+            return string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "bounds={0} {1}x{2} pos=({3},{4}) shown={5}x{6} source={7}x{8}",
+                t["boundsType"], t["boundsWidth"], t["boundsHeight"], t["positionX"], t["positionY"], t["width"], t["height"], t["sourceWidth"], t["sourceHeight"]);
+        }
+#endif
 
         static string Sha256Base64(string s)
         {

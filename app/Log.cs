@@ -9,8 +9,12 @@ namespace PhoneCast
 {
     static class AppInfo
     {
-        public const string Version = "0.4.5";
+        public const string Version = "0.5.2";
+#if TEST_BUILD
         public const string Title = "PhoneCast " + Version + " (тестовая сборка)";
+#else
+        public const string Title = "PhoneCast " + Version;
+#endif
     }
 
     /// <summary>Журнал событий приложения: что нажато, что показано, что ответили adb и OBS.</summary>

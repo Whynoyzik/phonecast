@@ -36,8 +36,10 @@ namespace PhoneCast
             { "android.touches", "0" },
             { "android.borderless", "0" },
             { "android.ontop", "0" },
+            { "android.hwdec", "1" },      // аппаратное декодирование на компьютере (0 — программное, запасной вариант)
             // общее
-            { "firewall.declined", "0" },  // пользователь отказался от разрешения в брандмауэре — больше не спрашиваем
+            { "firewall.declined", "0" },  // отказ от разрешения в брандмауэре: "0" или пути программ, для которых отказались
+            { "android.lastdevice", "" },  // телефон, с которого последний раз шёл вывод экрана (для подсказки)  // пользователь отказался от разрешения в брандмауэре — больше не спрашиваем
         };
 
         public static void Load(string dir)
@@ -109,7 +111,7 @@ namespace PhoneCast
 
         public static string UxplayArgs()
         {
-            string fps = Allowed("iphone.fps", "60", "30");
+            string fps = Allowed("iphone.fps", "60", "30", "120");
             StringBuilder a = new StringBuilder();
             if (Int("iphone.mode") == 1)
             {
@@ -137,7 +139,7 @@ namespace PhoneCast
         public static string IphoneSummary()
         {
             return (Int("iphone.mode") == 1 ? "H.264, высота 1080" : "HEVC, родное разрешение")
-                + " · " + Allowed("iphone.fps", "60", "30") + " к/с · звук " + (On("iphone.audio") ? "вкл" : "выкл");
+                + " · " + Allowed("iphone.fps", "60", "30", "120") + " к/с · звук " + (On("iphone.audio") ? "вкл" : "выкл");
         }
 
         // ---------- Android (scrcpy) ----------
@@ -153,7 +155,7 @@ namespace PhoneCast
             string size = Allowed("android.size", "0", "1920", "1280");
             if (size != "0") a.Append(" --max-size=" + size);
             // --print-fps: scrcpy раз в секунду сообщает частоту кадров; PhoneCast пишет в журнал провалы и итог.
-            a.Append(" --video-buffer=0 --disable-screensaver --print-fps");
+            a.Append(" --disable-screensaver --print-fps");
             if (On("android.audio"))
             {
                 a.Append(" --audio-buffer=" + Allowed("android.audiobuf", "20", "40", "80"));
@@ -168,6 +170,7 @@ namespace PhoneCast
                 if (On("android.touches")) a.Append(" --show-touches");
             }
             else a.Append(" --no-control");
+            if (!On("android.hwdec")) a.Append(" --hwdec=disabled");
             if (On("android.borderless")) a.Append(" --window-borderless");
             if (On("android.ontop")) a.Append(" --always-on-top");
             return a.ToString();

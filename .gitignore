@@ -1,31 +1,23 @@
-# Android
-android/.gradle/
-android/.idea/
-android/build/
-android/app/build/
-android/local.properties
-android/.kotlin/
-*.iml
+# Рабочая копия программы (собирается build.cmd): exe, настройки, логи
+build/
 
-# iOS (проект Xcode и Info.plist создаются при сборке из project.yml)
-ios/PhoneCast.xcodeproj/
-ios/build/
-ios/Payload/
-ios/*.ipa
-ios/App/Info.plist
-ios/Broadcast/Info.plist
-
+# Архивы для раздачи (собираются packaging/make-package.sh)
 dist/
 
-windows/uxplay*.log
-windows/PhoneCast.exe
-windows/PhoneCast.ini
-
-# Исходники UxPlay (отдельный git-репозиторий, наши правки — в windows/uxplay-phonecast.patch)
+# Исходники UxPlay и scrcpy (отдельные проекты; наши правки к UxPlay — в uxplay/phonecast.patch)
 third_party/
-windows/PhoneCastAndroid.exe
-windows/miracast.log
-windows/scrcpy*.log
-windows/PhoneCast_new.exe
-windows/phonecast.log
-windows/PhoneCast.old.exe
+
+# Прежние версии: собственные приложения для Android и iOS
+legacy/android/.gradle/
+legacy/android/.idea/
+legacy/android/build/
+legacy/android/app/build/
+legacy/android/local.properties
+legacy/android/.kotlin/
+*.iml
+legacy/ios/PhoneCast.xcodeproj/
+legacy/ios/build/
+legacy/ios/Payload/
+legacy/ios/*.ipa
+legacy/ios/App/Info.plist
+legacy/ios/Broadcast/Info.plist

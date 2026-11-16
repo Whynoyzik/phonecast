@@ -9,7 +9,7 @@ namespace PhoneCast
 {
     static class AppInfo
     {
-        public const string Version = "0.5.2";
+        public const string Version = "0.5.3";
 #if TEST_BUILD
         public const string Title = "PhoneCast " + Version + " (тестовая сборка)";
 #else

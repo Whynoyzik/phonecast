@@ -1,8 +1,23 @@
-# Рабочая копия программы (собирается build.cmd): exe, настройки, логи
+# Build outputs
+bin/
+obj/
 build/
-
-# Архивы для раздачи (собираются packaging/make-package.sh)
 dist/
 
-# Исходники UxPlay и scrcpy (отдельные проекты; наши правки к UxPlay — в uxplay/phonecast.patch)
+# Local dependencies and settings
 third_party/
+PhoneCast.ini
+
+# Visual Studio
+.vs/
+*.user
+*.suo
+
+# Rider / VS Code
+.idea/
+.vscode/
+
+# Temporary files
+*.tmp
+*.log
+*.prev.log

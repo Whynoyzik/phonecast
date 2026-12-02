@@ -52,12 +52,8 @@ copy_license "$UCRT/share/licenses/openssl/LICENSE"      "OpenSSL-Apache-2.0.txt
 copy_license "$UCRT/share/licenses/whisper.cpp/LICENSE"  "whisper.cpp-MIT.txt"
 
 # ---------- Android: scrcpy ----------
-DEFS=""
 SUFFIX=""
-# Тестовая сборка (версия с «-test») получает замер задержки; в рабочей его кода нет вовсе.
-case "$VERSION" in *-test*) DEFS="TEST_BUILD;" ;; esac
 if [ "$VARIANT" = "ios" ]; then
-  DEFS="${DEFS}IOS_ONLY;"
   SUFFIX="-iOS"
 else
   SCRCPY="$(ls -d "$ROOT"/third_party/scrcpy/scrcpy-win64-v* | sort -V | tail -1)"
@@ -70,22 +66,25 @@ else
   echo "scrcpy: $(cat "$OUT/runtime/scrcpy/version.txt")"
 fi
 
-# ---------- сама программа ----------
-DEFINE=""
-[ -n "$DEFS" ] && DEFINE="/define:${DEFS%;}"
-FW='C:\Windows\Microsoft.NET\Framework64\v4.0.30319'
-WIN_OUT="$(cygpath -w "$OUT")"
-WIN_SRC="$(cygpath -w "$ROOT/app")"
-MSYS2_ARG_CONV_EXCL='*' "$(cygpath -u "$FW")/csc.exe" /nologo /codepage:65001 /target:winexe /optimize+ /platform:x64 $DEFINE \
-  "/out:$WIN_OUT\\PhoneCast.exe" \
-  /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll \
-  /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll \
-  "$WIN_SRC\\*.cs"
+# ---------- сама программа (.NET 8 self-contained) ----------
+# Тестовая сборка (версия с «-test») получает замер задержки; в рабочей его кода нет вовсе.
+BUILD_ARGS="release"
+case "$VERSION" in *-test*) BUILD_ARGS="test" ;; esac
+if [ "$VARIANT" = "ios" ]; then
+  case "$BUILD_ARGS" in
+    release) BUILD_ARGS="ios" ;;
+    test)    BUILD_ARGS="ios-test" ;;
+  esac
+fi
+cmd /c "$(cygpath -w "$ROOT/build.cmd")" $BUILD_ARGS
+cp "$ROOT/build/PhoneCast.exe" "$OUT/PhoneCast.exe"
+copy_license "$ROOT/../.dotnet/LICENSE.txt"          "dotnet-MIT.txt"
+copy_license "$ROOT/../.dotnet/ThirdPartyNotices.txt" "dotnet-ThirdPartyNotices.txt"
 
 # ---------- архив ----------
 ZIP="$ROOT/dist/PhoneCast-$VERSION$SUFFIX.zip"
 rm -f "$ZIP"
-powershell.exe -NoProfile -Command "Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::CreateFromDirectory('$WIN_OUT', '$(cygpath -w "$ZIP")', [IO.Compression.CompressionLevel]::Optimal, \$true)"
+powershell.exe -NoProfile -Command "Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::CreateFromDirectory('$(cygpath -w "$OUT")', '$(cygpath -w "$ZIP")', [IO.Compression.CompressionLevel]::Optimal, \$true)"
 
 echo "папка:  $OUT ($(du -sh "$OUT" | cut -f1))"
 echo "архив:  $ZIP ($(du -h "$ZIP" | cut -f1))"

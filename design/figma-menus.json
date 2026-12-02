@@ -1,0 +1,219 @@
+{
+  "project": "PhoneCast",
+  "version": "0.6.2",
+  "screens": [
+    {
+      "name": "MainForm (full)",
+      "size": { "width": 460, "height": 424 },
+      "notes": "Окно из трёх блоков: iPhone, Android, профиль и общая строка внизу.",
+      "elements": [
+        { "type": "group", "text": "iPhone", "font": "Segoe UI Semibold", "size": 10, "bounds": { "x": 12, "y": 48, "w": 436, "h": 188 } },
+        { "type": "label", "text": "PhoneCast 0.6.2", "font": "Segoe UI Semibold", "size": 12, "bounds": { "x": 12, "y": 26, "w": 412, "h": 26 }, "note": "status / заголовок состояния" },
+        { "type": "label", "text": "Приём iPhone выключен — Нажмите «Включить приём iPhone», и компьютер появится на iPhone в списке «Повтор экрана».", "font": "Segoe UI", "size": 9.5, "bounds": { "x": 13, "y": 54, "w": 412, "h": 40 }, "note": "detail / пояснение" },
+        { "type": "button", "text": "Включить приём iPhone", "font": "Segoe UI", "size": 9.5, "bounds": { "x": 12, "y": 98, "w": 202, "h": 36 } },
+        { "type": "button", "text": "Добавить iPhone в OBS", "font": "Segoe UI", "size": 9.5, "bounds": { "x": 222, "y": 98, "w": 202, "h": 36 } },
+        { "type": "label", "text": "HEVC, родное разрешение · 60 к/с · звук вкл", "font": "Segoe UI", "size": 9.5, "bounds": { "x": 13, "y": 151, "w": 300, "h": 22 }, "note": "iphoneSummary" },
+        { "type": "button", "text": "Настройки", "font": "Segoe UI", "size": 9.5, "bounds": { "x": 314, "y": 145, "w": 110, "h": 30 } },
+
+        { "type": "group", "text": "Android", "font": "Segoe UI Semibold", "size": 10, "bounds": { "x": 12, "y": 244, "w": 436, "h": 188 } },
+        { "type": "label", "text": "Телефон не подключён — нажмите «Подключить телефон».", "font": "Segoe UI", "size": 9.5, "bounds": { "x": 13, "y": 246, "w": 412, "h": 40 }, "note": "androidStatus" },
+        { "type": "button", "text": "Подключить телефон", "font": "Segoe UI", "size": 9.5, "bounds": { "x": 12, "y": 290, "w": 202, "h": 36 } },
+        { "type": "button", "text": "Вывод экрана", "font": "Segoe UI", "size": 9.5, "bounds": { "x": 222, "y": 290, "w": 202, "h": 36 } },
+        { "type": "button", "text": "Добавить Android в OBS", "font": "Segoe UI", "size": 9.5, "bounds": { "x": 222, "y": 332, "w": 202, "h": 30 } },
+        { "type": "button", "text": "Настройки", "font": "Segoe UI", "size": 9.5, "bounds": { "x": 12, "y": 332, "w": 202, "h": 30 } },
+        { "type": "label", "text": "родное разрешение · 60 к/с · 16000 kbps · H.264 · декодер видеокарта (автовыбор) · звук вкл", "font": "Segoe UI", "size": 9.5, "bounds": { "x": 13, "y": 370, "w": 412, "h": 22 }, "note": "androidSummary" },
+        { "type": "link", "text": "Проверить обновление", "font": "Segoe UI", "size": 9.5, "bounds": { "x": 13, "y": 396, "w": 200, "h": 22 }, "note": "btnScrcpyUpdate" },
+        { "type": "link", "text": "Без настройки (Miracast)", "font": "Segoe UI", "size": 9.5, "bounds": { "x": 230, "y": 396, "w": 200, "h": 22 }, "note": "miracast" },
+
+        { "type": "label", "text": "Профиль", "font": "Segoe UI", "size": 9.5, "bounds": { "x": 14, "y": 10, "w": 70, "h": 22 } },
+        { "type": "combobox", "text": "Обычный (рекомендуется)", "font": "Segoe UI", "size": 9.5, "bounds": { "x": 88, "y": 10, "w": 360, "h": 26 }, "note": "profileBox" },
+
+        { "type": "button", "text": "Записать лог", "font": "Segoe UI", "size": 9.5, "bounds": { "x": 12, "y": 442, "w": 120, "h": 30 } },
+        { "type": "label", "text": "для разбора проблем", "font": "Segoe UI", "size": 9.5, "bounds": { "x": 138, "y": 448, "w": 180, "h": 22 } },
+        { "type": "link", "text": "Нет картинки?", "font": "Segoe UI", "size": 9.5, "bounds": { "x": 332, "y": 446, "w": 116, "h": 22 } },
+        { "type": "button", "text": "FPS", "font": "Segoe UI", "size": 9.5, "bounds": { "x": 138, "y": 442, "w": 60, "h": 30 }, "note": "счётчик кадров, только в тестовой сборке" },
+        { "type": "button", "text": "Замер задержки", "font": "Segoe UI", "size": 9.5, "bounds": { "x": 204, "y": 442, "w": 122, "h": 30 }, "note": "только в тестовой сборке" }
+      ]
+    },
+    {
+      "name": "MainForm (iOS-only)",
+      "size": { "width": 460, "height": 236 },
+      "notes": "То же окно, но без блока Android (IOS_ONLY).",
+      "elements": [
+        { "type": "group", "text": "iPhone", "font": "Segoe UI Semibold", "size": 10, "bounds": { "x": 12, "y": 48, "w": 436, "h": 188 } },
+        { "type": "label", "text": "PhoneCast 0.6.2", "font": "Segoe UI Semibold", "size": 12, "bounds": { "x": 12, "y": 26, "w": 412, "h": 26 } },
+        { "type": "label", "text": "Приём iPhone выключен — Нажмите «Включить приём iPhone»…", "font": "Segoe UI", "size": 9.5, "bounds": { "x": 13, "y": 54, "w": 412, "h": 40 } },
+        { "type": "button", "text": "Включить приём iPhone", "font": "Segoe UI", "size": 9.5, "bounds": { "x": 12, "y": 98, "w": 202, "h": 36 } },
+        { "type": "button", "text": "Добавить iPhone в OBS", "font": "Segoe UI", "size": 9.5, "bounds": { "x": 222, "y": 98, "w": 202, "h": 36 } },
+        { "type": "label", "text": "HEVC, родное разрешение · 60 к/с · звук вкл", "font": "Segoe UI", "size": 9.5, "bounds": { "x": 13, "y": 151, "w": 300, "h": 22 } },
+        { "type": "button", "text": "Настройки", "font": "Segoe UI", "size": 9.5, "bounds": { "x": 314, "y": 145, "w": 110, "h": 30 } },
+        { "type": "label", "text": "Профиль", "font": "Segoe UI", "size": 9.5, "bounds": { "x": 14, "y": 10, "w": 70, "h": 22 } },
+        { "type": "combobox", "text": "Обычный (рекомендуется)", "font": "Segoe UI", "size": 9.5, "bounds": { "x": 88, "y": 10, "w": 360, "h": 26 } },
+        { "type": "button", "text": "Записать лог", "font": "Segoe UI", "size": 9.5, "bounds": { "x": 12, "y": 254, "w": 150, "h": 30 } },
+        { "type": "label", "text": "для разбора проблем", "font": "Segoe UI", "size": 9.5, "bounds": { "x": 172, "y": 260, "w": 160, "h": 22 } },
+        { "type": "link", "text": "Нет картинки?", "font": "Segoe UI", "size": 9.5, "bounds": { "x": 332, "y": 258, "w": 116, "h": 22 } }
+      ]
+    },
+    {
+      "name": "Настройки iPhone",
+      "size": { "width": 472, "height": 360 },
+      "notes": "Окно настроек iPhone.",
+      "elements": [
+        { "type": "header", "text": "Картинка", "font": "Segoe UI Semibold", "size": 10 },
+        { "type": "label", "text": "Качество", "font": "Segoe UI", "size": 9.5 },
+        { "type": "combobox", "text": "Максимум (HEVC, родное разрешение)", "font": "Segoe UI", "size": 9.5 },
+        { "type": "label", "text": "Частота кадров", "font": "Segoe UI", "size": 9.5 },
+        { "type": "combobox", "text": "60 кадров в секунду", "font": "Segoe UI", "size": 9.5 },
+        { "type": "note", "text": "120 кадров — это просьба к телефону: iPhone сам решает, сколько кадров отдавать по AirPlay, и может остаться на 60. Проверить можно кнопкой «Замер задержки» в тестовой сборке — там видно число новых кадров в секунду.", "font": "Segoe UI", "size": 9.5 },
+        { "type": "note", "text": "Битрейт для iPhone задаёт сам телефон — управлять им со стороны компьютера нельзя.", "font": "Segoe UI", "size": 9.5 },
+        { "type": "header", "text": "Звук", "font": "Segoe UI Semibold", "size": 10 },
+        { "type": "checkbox", "text": "Передавать звук телефона", "font": "Segoe UI", "size": 9.5 },
+        { "type": "note", "text": "Громкость регулируется кнопками на самом iPhone.", "font": "Segoe UI", "size": 9.5 },
+        { "type": "header", "text": "Поведение", "font": "Segoe UI Semibold", "size": 10 },
+        { "type": "checkbox", "text": "Открывать картинку сразу на весь экран", "font": "Segoe UI", "size": 9.5 },
+        { "type": "checkbox", "text": "Включать приём iPhone при запуске программы", "font": "Segoe UI", "size": 9.5 },
+        { "type": "button", "text": "Сохранить", "font": "Segoe UI", "size": 9.5 },
+        { "type": "button", "text": "Отмена", "font": "Segoe UI", "size": 9.5 }
+      ]
+    },
+    {
+      "name": "Настройки Android",
+      "size": { "width": 472, "height": 560 },
+      "notes": "Окно настроек Android.",
+      "elements": [
+        { "type": "header", "text": "Картинка", "font": "Segoe UI Semibold", "size": 10 },
+        { "type": "label", "text": "Разрешение", "font": "Segoe UI", "size": 9.5 },
+        { "type": "combobox", "text": "Родное разрешение телефона", "font": "Segoe UI", "size": 9.5 },
+        { "type": "label", "text": "Частота кадров", "font": "Segoe UI", "size": 9.5 },
+        { "type": "combobox", "text": "60 кадров в секунду", "font": "Segoe UI", "size": 9.5 },
+        { "type": "label", "text": "Битрейт видео", "font": "Segoe UI", "size": 9.5 },
+        { "type": "combobox", "text": "16000 kbps (обычно)", "font": "Segoe UI", "size": 9.5 },
+        { "type": "label", "text": "Свой битрейт", "font": "Segoe UI", "size": 9.5 },
+        { "type": "number", "text": "0", "units": "kbps", "font": "Segoe UI", "size": 9.5 },
+        { "type": "note", "text": "0 = использовать выбор из списка; иначе 1000–50000 kbps, шаг 1000.", "font": "Segoe UI", "size": 9.5 },
+        { "type": "label", "text": "Кодек", "font": "Segoe UI", "size": 9.5 },
+        { "type": "combobox", "text": "H.264 (работает везде)", "font": "Segoe UI", "size": 9.5 },
+        { "type": "note", "text": "Выше 60 кадров и кодеки H.265/AV1 поддерживают не все телефоны: если вывод экрана не запускается, верните 60 кадров и H.264.", "font": "Segoe UI", "size": 9.5 },
+        { "type": "label", "text": "Декодер", "font": "Segoe UI", "size": 9.5 },
+        { "type": "combobox", "text": "Видеокарта — автоматический выбор", "font": "Segoe UI", "size": 9.5 },
+        { "type": "note", "text": "Декодер превращает сжатое видео с телефона в картинку. Видеокарта: scrcpy сам выбирает аппаратный режим (обычно D3D11VA), почти не грузит процессор; если он не сработает, переходит на программный. Процессор: работает везде, но нагрузка выше — выбирайте, если картинка чёрная или с полосами.", "font": "Segoe UI", "size": 9.5 },
+        { "type": "header", "text": "Звук", "font": "Segoe UI Semibold", "size": 10 },
+        { "type": "checkbox", "text": "Передавать звук телефона", "font": "Segoe UI", "size": 9.5 },
+        { "type": "checkbox", "text": "Звук остаётся и на телефоне (Android 13 и новее)", "font": "Segoe UI", "size": 9.5 },
+        { "type": "label", "text": "Запас по звуку", "font": "Segoe UI", "size": 9.5 },
+        { "type": "combobox", "text": "40 мс — обычно", "font": "Segoe UI", "size": 9.5 },
+        { "type": "header", "text": "Телефон", "font": "Segoe UI Semibold", "size": 10 },
+        { "type": "checkbox", "text": "Управлять телефоном мышью и клавиатурой", "font": "Segoe UI", "size": 9.5 },
+        { "type": "checkbox", "text": "Гасить экран телефона во время вывода", "font": "Segoe UI", "size": 9.5 },
+        { "type": "checkbox", "text": "Показывать касания пальцев", "font": "Segoe UI", "size": 9.5 },
+        { "type": "header", "text": "Окно", "font": "Segoe UI Semibold", "size": 10 },
+        { "type": "checkbox", "text": "Окно без рамки", "font": "Segoe UI", "size": 9.5 },
+        { "type": "checkbox", "text": "Окно поверх остальных", "font": "Segoe UI", "size": 9.5 },
+        { "type": "button", "text": "Сохранить", "font": "Segoe UI", "size": 9.5 },
+        { "type": "button", "text": "Отмена", "font": "Segoe UI", "size": 9.5 }
+      ]
+    },
+    {
+      "name": "Подключение телефона (Guide)",
+      "size": { "width": 540, "height": 560 },
+      "notes": "Окно с тремя шагами и QR-кодом. Рисуется вручную на StepsPanel.",
+      "elements": [
+        { "type": "title", "text": "Как подключить телефон", "font": "Segoe UI Semibold", "size": 12 },
+        { "type": "step-number", "text": "1", "font": "Segoe UI Semibold", "size": 11 },
+        { "type": "step-title", "text": "Включите режим разработчика", "font": "Segoe UI Semibold", "size": 10.5 },
+        { "type": "step-text", "text": "Настройки → «О телефоне» (на Samsung — «Сведения о телефоне»). Найдите «Номер сборки» и нажмите его семь раз подряд.", "font": "Segoe UI", "size": 9.5 },
+        { "type": "step-action", "text": "На схеме: нажать 7 раз выделенную строку", "font": "Segoe UI Semibold", "size": 8.5 },
+        { "type": "screen-title", "text": "О телефоне", "font": "Segoe UI Semibold", "size": 7.5 },
+        { "type": "screen-row", "text": "Имя устройства", "font": "Segoe UI", "size": 7.5 },
+        { "type": "screen-row", "text": "Версия Android", "font": "Segoe UI", "size": 7.5 },
+        { "type": "screen-row", "text": "Номер сборки", "font": "Segoe UI", "size": 7.5, "highlight": true },
+        { "type": "screen-row", "text": "Версия ядра", "font": "Segoe UI", "size": 7.5 },
+
+        { "type": "step-number", "text": "2", "font": "Segoe UI Semibold", "size": 11 },
+        { "type": "step-title", "text": "Включите отладку по Wi‑Fi", "font": "Segoe UI Semibold", "size": 10.5 },
+        { "type": "step-text", "text": "Настройки → «Параметры разработчика». Включите «Отладка по Wi‑Fi» (или «Беспроводная отладка»). Телефон должен быть в той же сети Wi‑Fi, что и компьютер.", "font": "Segoe UI", "size": 9.5 },
+        { "type": "step-action", "text": "На схеме: включить выделенную строку", "font": "Segoe UI Semibold", "size": 8.5 },
+        { "type": "screen-title", "text": "Параметры разработчика", "font": "Segoe UI Semibold", "size": 7.5 },
+        { "type": "screen-row", "text": "Отладка по USB", "font": "Segoe UI", "size": 7.5 },
+        { "type": "screen-row", "text": "Отладка по Wi‑Fi", "font": "Segoe UI", "size": 7.5, "highlight": true, "toggle": true },
+        { "type": "screen-row", "text": "Отчёт об ошибке", "font": "Segoe UI", "size": 7.5 },
+        { "type": "screen-row", "text": "Не выключать экран", "font": "Segoe UI", "size": 7.5 },
+
+        { "type": "step-number", "text": "3", "font": "Segoe UI Semibold", "size": 11 },
+        { "type": "step-title", "text": "Отсканируйте код", "font": "Segoe UI Semibold", "size": 10.5 },
+        { "type": "step-text", "text": "Нажмите на саму строку «Отладка по Wi‑Fi», затем «Подключить устройство с помощью QR‑кода» и наведите камеру на код справа.", "font": "Segoe UI", "size": 9.5 },
+        { "type": "step-action", "text": "На схеме: нажать выделенную строку", "font": "Segoe UI Semibold", "size": 8.5 },
+        { "type": "screen-title", "text": "Отладка по Wi‑Fi", "font": "Segoe UI Semibold", "size": 7.5 },
+        { "type": "screen-row", "text": "Имя устройства", "font": "Segoe UI", "size": 7.5 },
+        { "type": "screen-row", "text": "IP‑адрес и порт", "font": "Segoe UI", "size": 7.5 },
+        { "type": "screen-row", "text": "Подключить по QR‑коду", "font": "Segoe UI", "size": 7.5, "highlight": true },
+        { "type": "screen-row", "text": "Подключить по коду", "font": "Segoe UI", "size": 7.5 },
+
+        { "type": "label", "text": "Шаг 3: наведите камеру на код", "font": "Segoe UI Semibold", "size": 10 },
+        { "type": "label", "text": "Жду, когда телефон отсканирует код…", "font": "Segoe UI", "size": 9.5 },
+        { "type": "link", "text": "Код не сканируется? Ввести цифры вручную", "font": "Segoe UI", "size": 9.5 },
+        { "type": "label", "text": "Всё это делается один раз. Дальше достаточно нажать «Вывод экрана».", "font": "Segoe UI", "size": 9.5 },
+        { "type": "button", "text": "Закрыть", "font": "Segoe UI", "size": 9.5 }
+      ]
+    },
+    {
+      "name": "Ручной ввод кода (ManualPairDialog)",
+      "size": { "width": 360, "height": 200 },
+      "notes": "Диалог, если QR-код не сканируется.",
+      "elements": [
+        { "type": "label", "text": "На телефоне: «Отладка по Wi‑Fi» → «Подключить устройство с помощью кода подключения».", "font": "Segoe UI", "size": 9.5 },
+        { "type": "label", "text": "Код (6 цифр)", "font": "Segoe UI", "size": 9.5 },
+        { "type": "textbox", "text": "", "font": "Segoe UI", "size": 9.5 },
+        { "type": "label", "text": "IP‑адрес и порт", "font": "Segoe UI", "size": 9.5 },
+        { "type": "textbox", "text": "192.168.1.100:12345", "font": "Segoe UI", "size": 9.5 },
+        { "type": "label", "text": "Адрес найден автоматически — проверьте, что он совпадает с телефоном.", "font": "Segoe UI", "size": 9.5 },
+        { "type": "button", "text": "Подключить", "font": "Segoe UI", "size": 9.5 },
+        { "type": "button", "text": "Отмена", "font": "Segoe UI", "size": 9.5 }
+      ]
+    },
+    {
+      "name": "Замер задержки (TEST_BUILD)",
+      "size": { "width": 420, "height": 320 },
+      "notes": "Только в тестовой сборке.",
+      "elements": [
+        { "type": "title", "text": "PhoneCast: замер задержки", "font": "Segoe UI", "size": 12, "note": "HTML-страница, открываемая на телефоне" },
+        { "type": "label", "text": "1. Включите вывод экрана телефона (iPhone или Android).\n\n2. Наведите камеру телефона на QR-код ниже и откройте страницу в браузере.\n\n3. Оставьте страницу открытой и не трогайте экран. Через полминуты здесь появится результат.", "font": "Segoe UI", "size": 9.5 },
+        { "type": "label", "text": "Задержка: 74 мс", "font": "Segoe UI Semibold", "size": 16, "note": "big" },
+        { "type": "label", "text": "средняя 74, минимум 67, максимум 87", "font": "Segoe UI", "size": 9.5, "note": "line1" },
+        { "type": "label", "text": "разброс 7 мс", "font": "Segoe UI", "size": 9.5, "note": "line2" },
+        { "type": "label", "text": "пауз >0.1 с: 0", "font": "Segoe UI", "size": 9.5, "note": "line3" },
+        { "type": "button", "text": "Сбросить", "font": "Segoe UI", "size": 9.5 },
+        { "type": "button", "text": "Закрыть", "font": "Segoe UI", "size": 9.5 },
+        { "type": "messagebox", "text": "Для замера задержки PhoneCast откроет веб-страницу на этом компьютере. Разрешить доступ в брандмауэре?", "font": "Segoe UI", "size": 9.5, "note": "MessageBox Yes/No" }
+      ]
+    },
+    {
+      "name": "Tray context menu",
+      "size": { "width": 160, "height": 48 },
+      "notes": "Контекстное меню иконки в трее.",
+      "elements": [
+        { "type": "menuitem", "text": "Открыть PhoneCast", "font": "Segoe UI", "size": 9 },
+        { "type": "menuitem", "text": "Выход", "font": "Segoe UI", "size": 9 }
+      ]
+    },
+    {
+      "name": "Профили",
+      "size": { "width": 360, "height": 26 },
+      "notes": "Строка «Профиль» над блоками телефонов.",
+      "elements": [
+        { "type": "label", "text": "Профиль", "font": "Segoe UI", "size": 9.5 },
+        { "type": "combobox", "text": "Обычный (рекомендуется)", "font": "Segoe UI", "size": 9.5 },
+        { "type": "combobox-item", "text": "Обычный (рекомендуется)", "font": "Segoe UI", "size": 9.5 },
+        { "type": "combobox-item", "text": "Минимальная задержка", "font": "Segoe UI", "size": 9.5 },
+        { "type": "combobox-item", "text": "Максимум качества", "font": "Segoe UI", "size": 9.5 },
+        { "type": "combobox-item", "text": "Слабый компьютер", "font": "Segoe UI", "size": 9.5 },
+        { "type": "combobox-item", "text": "Свои настройки", "font": "Segoe UI", "size": 9.5 },
+        { "type": "tooltip", "text": "iPhone: HEVC в родном разрешении, 60 к/с. Android: родное разрешение, 60 к/с, 16 Мбит/с.", "font": "Segoe UI", "size": 9 },
+        { "type": "tooltip", "text": "iPhone: H.264, 60 к/с. Android: до 1920 пикселей, 60 к/с, 8 Мбит/с.", "font": "Segoe UI", "size": 9 },
+        { "type": "tooltip", "text": "iPhone: HEVC в родном разрешении, 60 к/с. Android: родное разрешение, 60 к/с, 32 Мбит/с.", "font": "Segoe UI", "size": 9 },
+        { "type": "tooltip", "text": "iPhone: H.264, 30 к/с. Android: до 1280 пикселей, 30 к/с, 8 Мбит/с.", "font": "Segoe UI", "size": 9 },
+        { "type": "tooltip", "text": "Настройки изменены вручную в окнах «Настройки».", "font": "Segoe UI", "size": 9 }
+      ]
+    }
+  ]
+}

@@ -24,6 +24,7 @@ namespace PhoneCast
             { "android.fps", "60" },
             { "android.bitrate", "16" },   // Мбит/с
             { "android.codec", "h264" },
+            { "android.bitrate.custom", "0" },   // собственный битрейт в kbps, 0 = использовать список
             { "android.audio", "1" },
             { "android.audiodup", "0" },   // звук остаётся и на телефоне
             { "android.audiobuf", "40" },  // мс
@@ -45,7 +46,7 @@ namespace PhoneCast
             for (int i = 0; i < Defaults.GetLength(0); i++) values[Defaults[i, 0]] = Defaults[i, 1];
             try
             {
-                foreach (string line in File.ReadAllLines(path))
+                foreach (string line in File.ReadAllLines(path, Encoding.UTF8))
                 {
                     int eq = line.IndexOf('=');
                     if (eq <= 0) continue;
@@ -59,16 +60,28 @@ namespace PhoneCast
 
         public static void Save()
         {
+            string temp = path + ".tmp";
             try
             {
                 StringBuilder sb = new StringBuilder();
                 for (int i = 0; i < Defaults.GetLength(0); i++) sb.Append(Defaults[i, 0]).Append('=').Append(values[Defaults[i, 0]]).Append("\r\n");
-                File.WriteAllText(path, sb.ToString());
+                File.WriteAllText(temp, sb.ToString(), new UTF8Encoding(false));
+                if (File.Exists(path)) File.Replace(temp, path, null);
+                else File.Move(temp, path);
             }
             catch { }
+            finally
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+            }
         }
 
-        public static string Get(string key) { return values[key]; }
+        public static string Get(string key)
+        {
+            string v;
+            if (values.TryGetValue(key, out v)) return v;
+            return "";
+        }
 
         public static string Default(string key)
         {
@@ -95,11 +108,18 @@ namespace PhoneCast
             return 0;
         }
 
-        /// <summary>Все настройки одной строкой — для журнала.</summary>
+        /// <summary>Только технические настройки с проверенными значениями, без путей и данных устройства.</summary>
         public static string Dump()
         {
             StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < Defaults.GetLength(0); i++) sb.Append(Defaults[i, 0]).Append('=').Append(values[Defaults[i, 0]]).Append(' ');
+            for (int i = 0; i < Defaults.GetLength(0); i++)
+            {
+                string key = Defaults[i, 0];
+                if (key == "firewall.declined" || key == "android.lastdevice") continue;
+                string value = key == "android.codec" ? Allowed(key, "h264", "h265", "av1")
+                    : Int(key).ToString(CultureInfo.InvariantCulture);
+                sb.Append(key).Append('=').Append(value).Append(' ');
+            }
             return sb.ToString().Trim();
         }
 
@@ -124,6 +144,10 @@ namespace PhoneCast
             a.Append(" -fps " + fps);
             if (!On("iphone.audio")) a.Append(" -as 0");
             if (On("iphone.fullscreen")) a.Append(" -fs");
+#if TEST_BUILD
+            // Данные о производительности от клиента раз в секунду — для окна счётчика FPS.
+            a.Append(" -FPSdata");
+#endif
             return a.ToString();
         }
 
@@ -144,7 +168,11 @@ namespace PhoneCast
             a.Append("--serial=" + serial + " --window-title=\"" + windowTitle + "\"");
             // Все значения берутся из разрешённых наборов: файл настроек не должен добавлять свои параметры.
             a.Append(" --max-fps=" + Allowed("android.fps", "30", "60", "90", "120"));
-            a.Append(" --video-bit-rate=" + Allowed("android.bitrate", "4", "8", "16", "24", "32") + "M");
+            int customBitrate = Int("android.bitrate.custom");
+            if (customBitrate >= 1000 && customBitrate <= 50000)
+                a.Append(" --video-bit-rate=" + customBitrate + "K");
+            else
+                a.Append(" --video-bit-rate=" + Allowed("android.bitrate", "4", "8", "16", "24", "32") + "M");
             a.Append(" --video-codec=" + Allowed("android.codec", "h264", "h265", "av1"));
             string size = Allowed("android.size", "0", "1920", "1280");
             if (size != "0") a.Append(" --max-size=" + size);
@@ -152,14 +180,15 @@ namespace PhoneCast
             a.Append(" --disable-screensaver --print-fps");
             if (On("android.audio"))
             {
-                a.Append(" --audio-buffer=" + Allowed("android.audiobuf", "20", "40", "80"));
+                a.Append(" --audio-buffer=" + Allowed("android.audiobuf", "40", "80"));
                 if (On("android.audiodup")) a.Append(" --audio-source=playback --audio-dup");
             }
             else a.Append(" --no-audio");
             if (On("android.control"))
             {
                 // Эти три возможности scrcpy разрешает только вместе с управлением телефоном.
-                a.Append(" --keep-active");
+                // --keep-active держит экран включённым, --turn-screen-off его гасит — одновременно не нужны.
+                if (!On("android.screenoff")) a.Append(" --keep-active");
                 if (On("android.screenoff")) a.Append(" --turn-screen-off");
                 if (On("android.touches")) a.Append(" --show-touches");
             }
@@ -173,9 +202,15 @@ namespace PhoneCast
         public static string AndroidSummary()
         {
             int size = int.Parse(Allowed("android.size", "0", "1920", "1280"));
+            int customBitrate = Int("android.bitrate.custom");
+            string bitrateText = (customBitrate >= 1000 && customBitrate <= 50000)
+                ? customBitrate + " kbps (свой)"
+                : (int.Parse(Allowed("android.bitrate", "4", "8", "16", "24", "32")) * 1000) + " kbps";
             return (size == 0 ? "родное разрешение" : "до " + size + " пикс.")
-                + " · " + AndroidFps() + " к/с · " + Allowed("android.bitrate", "4", "8", "16", "24", "32") + " Мбит/с · "
-                + Allowed("android.codec", "h264", "h265", "av1").ToUpperInvariant().Replace("H26", "H.26") + " · звук " + (On("android.audio") ? "вкл" : "выкл");
+                + " · " + AndroidFps() + " к/с · " + bitrateText + " · "
+                + Allowed("android.codec", "h264", "h265", "av1").ToUpperInvariant().Replace("H26", "H.26")
+                + " · декодер " + (On("android.hwdec") ? "видеокарта (автовыбор)" : "процессор")
+                + " · звук " + (On("android.audio") ? "вкл" : "выкл");
         }
     }
 }

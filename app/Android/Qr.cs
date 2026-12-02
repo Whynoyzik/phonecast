@@ -25,16 +25,27 @@ namespace PhoneCast
         public static bool[,] Encode(string text)
         {
             byte[] payload = Encoding.UTF8.GetBytes(text);
+            // Байты 0x80 и выше в байтовом режиме без ECI читаются сканером как Latin-1, и кириллица
+            // превращается в мусор. Добавляем ECI 26 (UTF-8): 12 лишних бит заголовка.
+            bool eci = false;
+            foreach (byte b in payload) if (b >= 0x80) { eci = true; break; }
+            int overhead = 2 + (eci ? 2 : 0);   // 4 бита режима + 8 бит длины, плюс 4 + 8 бит ECI
             int version = 0;
             for (int v = 1; v <= 9; v++)
             {
-                if (payload.Length + 2 <= DataCodewords(v)) { version = v; break; }
+                if (payload.Length + overhead <= DataCodewords(v)) { version = v; break; }
             }
             if (version == 0) throw new ArgumentException("Текст слишком длинный для QR-кода.");
 
-            // Поток бит: режим (0100), длина (8 бит), данные, завершение, выравнивание, заполнители.
+            // Поток бит: ECI (0111 + номер 26), режим (0100), длина (8 бит), данные, завершение,
+            // выравнивание, заполнители.
             int capacity = DataCodewords(version);
             List<bool> bits = new List<bool>();
+            if (eci)
+            {
+                Append(bits, 0x7, 4);    // режим ECI
+                Append(bits, 26, 8);     // 26 — UTF-8
+            }
             Append(bits, 4, 4);
             Append(bits, payload.Length, 8);
             foreach (byte b in payload) Append(bits, b, 8);
@@ -317,9 +328,21 @@ namespace PhoneCast
             for (int y = 0; y < size - 1; y++)
                 for (int x = 0; x < size - 1; x++)
                     if (m[y, x] == m[y, x + 1] && m[y, x] == m[y + 1, x] && m[y, x] == m[y + 1, x + 1]) result += 3;
+            // Правило 3: последовательность 1:1:3:1:1 (тёмный-светлый-тёмный×3-светлый-тёмный) похожа
+            // на глазок поиска и мешает распознаванию — 40 баллов за каждое вхождение в строке и в столбце.
+            for (int a = 0; a < size; a++)
+            {
+                for (int b = 0; b + 6 < size; b++)
+                {
+                    if (m[a, b] && !m[a, b + 1] && m[a, b + 2] && m[a, b + 3] && m[a, b + 4] && !m[a, b + 5] && m[a, b + 6]) result += 40;
+                    if (m[b, a] && !m[b + 1, a] && m[b + 2, a] && m[b + 3, a] && m[b + 4, a] && !m[b + 5, a] && m[b + 6, a]) result += 40;
+                }
+            }
+            // Правило 4: доля тёмных модулей. Каждые 5 % отклонения от 50 % дают 10 баллов,
+            // полоса 45–55 % остаётся без штрафа.
             int total = size * size;
-            int k = (Math.Abs(dark * 20 - total * 10) + total - 1) / total - 1;
-            result += Math.Max(0, k) * 10;
+            int percent = (dark * 100 + total / 2) / total;
+            result += Math.Abs(percent - 50) / 5 * 10;
             return result;
         }
     }

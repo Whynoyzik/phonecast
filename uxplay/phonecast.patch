@@ -1,8 +1,8 @@
 diff --git a/lib/mdnsd/mdnsd.c b/lib/mdnsd/mdnsd.c
-index 97a1ba6..2820b6d 100644
+index 97a1ba6..fd596e0 100644
 --- a/lib/mdnsd/mdnsd.c
 +++ b/lib/mdnsd/mdnsd.c
-@@ -372,7 +372,8 @@ static uint32_t mdns_get_default_ipv4(void)
+@@ -372,17 +372,32 @@ static uint32_t mdns_get_default_ipv4(void)
          while (pCurr) {
              // Precise target filters to bypass the Hyper-V virtual adapter loopback capture
              if (pCurr->OperStatus == IfOperStatusUp && 
@@ -12,6 +12,34 @@ index 97a1ba6..2820b6d 100644
                  pCurr->FirstGatewayAddress != NULL && 
                  wcsstr(pCurr->Description, L"Hyper-V") == NULL &&
                  wcsstr(pCurr->Description, L"Virtual") == NULL &&
+                 wcsstr(pCurr->Description, L"WSL") == NULL &&
+-                wcsstr(pCurr->Description, L"vEthernet") == NULL) {
+-                
++                wcsstr(pCurr->Description, L"vEthernet") == NULL &&
++                /* PhoneCast patch: VPN adapters that pose as Ethernet and have a gateway (Radmin, Hamachi, ...) */
++                wcsstr(pCurr->Description, L"VPN") == NULL &&
++                wcsstr(pCurr->Description, L"Radmin") == NULL &&
++                wcsstr(pCurr->Description, L"Hamachi") == NULL &&
++                wcsstr(pCurr->Description, L"ZeroTier") == NULL &&
++                wcsstr(pCurr->Description, L"TAP-") == NULL &&
++                wcsstr(pCurr->Description, L"WireGuard") == NULL &&
++                wcsstr(pCurr->Description, L"Tailscale") == NULL) {
++
+                 if (pCurr->FirstUnicastAddress != NULL) {
+                     struct sockaddr_in *sockaddr_ipv4 = (struct sockaddr_in *)pCurr->FirstUnicastAddress->Address.lpSockaddr;
+-                    addr = sockaddr_ipv4->sin_addr.s_addr;
+-                    break; 
++                    /* PhoneCast patch: prefer a home-network (private) address; keep looking if this one is public */
++                    uint32_t a = ntohl(sockaddr_ipv4->sin_addr.s_addr);
++                    int priv = (a >> 24) == 10 || (a >> 16) == 0xC0A8 || (a >> 20) == 0xAC1;
++                    if (addr == 0) addr = sockaddr_ipv4->sin_addr.s_addr;
++                    if (priv) {
++                        addr = sockaddr_ipv4->sin_addr.s_addr;
++                        break;
++                    }
+                 }
+             }
+             pCurr = pCurr->Next;
 diff --git a/renderers/audio_renderer.c b/renderers/audio_renderer.c
 index c95b651..4520b7a 100644
 --- a/renderers/audio_renderer.c

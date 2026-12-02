@@ -9,7 +9,7 @@ namespace PhoneCast
     /// <summary>Простое окно из строк «подпись + список» и флажков; по «ОК» записывает значения в Settings.</summary>
     class OptionsForm : Form
     {
-        const int LabelWidth = 150, FieldLeft = 176, FieldWidth = 290, Margin16 = 16;
+        const int LabelWidth = 150, FieldLeft = 176, FieldWidth = 350, Margin16 = 16;
         int y = 16;
         readonly List<Action> appliers = new List<Action>();
         readonly Dictionary<string, CheckBox> checks = new Dictionary<string, CheckBox>();
@@ -23,7 +23,8 @@ namespace PhoneCast
         {
             Label l = new Label();
             l.Text = text;
-            l.Font = new Font("Segoe UI Semibold", 10f);
+            l.Font = new Font("Consolas", 11f, FontStyle.Bold);
+            l.ForeColor = Theme.Text;
             l.SetBounds(Margin16, y + 4, FieldLeft + FieldWidth - Margin16, 24);
             Controls.Add(l);
             y += 32;
@@ -34,7 +35,7 @@ namespace PhoneCast
             Label l = new Label();
             l.Text = label;
             l.SetBounds(Margin16, y + 4, LabelWidth, 22);
-            ComboBox c = new ComboBox();
+            ComboBox c = new ThemedComboBox();
             c.DropDownStyle = ComboBoxStyle.DropDownList;
             c.Items.AddRange(names);
             c.SetBounds(FieldLeft, y, FieldWidth, 26);
@@ -44,6 +45,51 @@ namespace PhoneCast
             Controls.Add(l);
             Controls.Add(c);
             appliers.Add(delegate { Settings.Set(key, keyValues[c.SelectedIndex]); });
+            y += 34;
+        }
+
+        /// <summary>
+        /// Приводит введённое число к допустимым значениям. Ноль остаётся нулём (он означает «как в списке»),
+        /// значения меньше одного шага — это почти наверняка опечатка (1–999 при шаге 1000 — это 1000),
+        /// остальное округляется до шага поля.
+        /// </summary>
+        static decimal Snap(decimal value, decimal min, decimal max, decimal step)
+        {
+            if (value <= 0) return min;
+            if (step > 0 && value < step) value = step;
+            if (step > 0) value = Math.Round(value / step, MidpointRounding.AwayFromZero) * step;
+            if (value < min) value = min;
+            if (value > max) value = max;
+            return value;
+        }
+
+        public void AddNumber(string label, string key, int min, int max, int step, string units)
+        {
+            Label l = new Label();
+            l.Text = label;
+            l.SetBounds(Margin16, y + 4, LabelWidth, 22);
+            NumericUpDown n = new NumericUpDown();
+            n.Minimum = min;
+            n.Maximum = max;
+            n.Increment = step;
+            n.SetBounds(FieldLeft, y, 120, 26);
+            Label u = new Label();
+            u.Text = units;
+            u.SetBounds(FieldLeft + 128, y + 4, FieldWidth - 128, 22);
+            int v;
+            if (int.TryParse(Settings.Get(key), out v) && v >= min && v <= max) n.Value = Snap(v, min, max, step);
+            else n.Value = min;
+            // Поле принимает любой ручной ввод: при уходе из поля приводим число к шагу и границам.
+            n.Validated += delegate { n.Value = Snap(n.Value, n.Minimum, n.Maximum, n.Increment); };
+            Controls.Add(l);
+            Controls.Add(n);
+            Controls.Add(u);
+            appliers.Add(delegate
+            {
+                // Даже если поле не потеряло фокус (Enter сохраняет окно), значение приводим к шагу.
+                n.Value = Snap(n.Value, n.Minimum, n.Maximum, n.Increment);
+                Settings.Set(key, ((int)n.Value).ToString());
+            });
             y += 34;
         }
 
@@ -64,7 +110,7 @@ namespace PhoneCast
         {
             Label l = new Label();
             l.Text = text;
-            l.ForeColor = SystemColors.GrayText;
+            l.ForeColor = Theme.TextMuted;
             l.SetBounds(Margin16, y + 2, FieldLeft + FieldWidth - Margin16, height);
             Controls.Add(l);
             y += height + 6;
@@ -85,16 +131,17 @@ namespace PhoneCast
         public void Finish()
         {
             y += 6;
-            Button ok = new Button();
+            Button ok = new ThemedButton();
             ok.Text = "Сохранить";
             ok.SetBounds(FieldLeft + FieldWidth - 228, y, 110, 30);
+            Theme.Primary(ok);
             ok.Click += delegate
             {
                 foreach (Action a in appliers) a();
                 Settings.Save();
                 DialogResult = DialogResult.OK;
             };
-            Button cancel = new Button();
+            Button cancel = new ThemedButton();
             cancel.Text = "Отмена";
             cancel.SetBounds(FieldLeft + FieldWidth - 110, y, 110, 30);
             cancel.DialogResult = DialogResult.Cancel;
@@ -103,7 +150,11 @@ namespace PhoneCast
             Controls.Add(ok);
             Controls.Add(cancel);
             ClientSize = new Size(FieldLeft + FieldWidth + Margin16, y + 30 + 14);
+            // Все строки созданы: раскрашиваем окно целиком, включая списки и флажки.
+            Theme.Apply(this);
+            AutoScaleDimensions = new SizeF(96F, 96F);
         }
+
     }
 
     static class SettingsDialogs
@@ -119,7 +170,9 @@ namespace PhoneCast
                 f.AddCombo("Частота кадров", "iphone.fps",
                     new[] { "60 кадров в секунду", "30 кадров в секунду (меньше нагрузка)", "120 кадров в секунду (iPhone с экраном 120 Гц)" },
                     new[] { "60", "30", "120" });
+#if TEST_BUILD
                 f.AddNote("120 кадров — это просьба к телефону: iPhone сам решает, сколько кадров отдавать по AirPlay, и может остаться на 60. Проверить можно кнопкой «Замер задержки» в тестовой сборке — там видно число новых кадров в секунду.", 72);
+#endif
                 f.AddNote("Битрейт для iPhone задаёт сам телефон — управлять им со стороны компьютера нельзя.", 38);
                 f.AddHeader("Звук");
                 f.AddCheck("Передавать звук телефона", "iphone.audio");
@@ -144,25 +197,27 @@ namespace PhoneCast
                     new[] { "30 кадров в секунду", "60 кадров в секунду", "90 кадров в секунду", "120 кадров в секунду" },
                     new[] { "30", "60", "90", "120" });
                 f.AddCombo("Битрейт видео", "android.bitrate",
-                    new[] { "4 Мбит/с (слабая сеть)", "8 Мбит/с", "16 Мбит/с (обычно)", "24 Мбит/с", "32 Мбит/с (максимум качества)" },
+                    new[] { "4000 kbps (слабая сеть)", "8000 kbps", "16000 kbps (обычно)", "24000 kbps", "32000 kbps (максимум качества)" },
                     new[] { "4", "8", "16", "24", "32" });
+                f.AddNumber("Свой битрейт", "android.bitrate.custom", 0, 50000, 1000, "kbps");
+                f.AddNote("0 — брать битрейт из списка выше; иначе 1000–50000 kbps с шагом 1000 (значения меньше 1000 округляются до 1000).", 46);
                 f.AddCombo("Кодек", "android.codec",
                     new[] { "H.264 (работает везде)", "H.265 (лучше качество при том же битрейте)", "AV1 (только новые телефоны)" },
                     new[] { "h264", "h265", "av1" });
                 f.AddNote("Выше 60 кадров и кодеки H.265/AV1 поддерживают не все телефоны: если вывод экрана не запускается, верните 60 кадров и H.264.", 54);
                 f.AddCombo("Декодер", "android.hwdec",
-                    new[] { "Видеокарта — FFmpeg, Direct3D 11", "Процессор — FFmpeg, программный" },
+                    new[] { "Видеокарта — автоматический выбор", "Процессор — FFmpeg, программный" },
                     new[] { "1", "0" });
-                f.AddNote("Декодер превращает сжатое видео с телефона в картинку. Видеокарта (D3D11VA): почти не грузит процессор; "
-                    + "если она не справится, scrcpy сам перейдёт на программный. Процессор: работает везде, но нагрузка выше — "
-                    + "выбирайте, если картинка чёрная или с полосами.", 76);
+                f.AddNote("Декодер превращает сжатое видео с телефона в картинку. Видеокарта: scrcpy сам выбирает аппаратный режим "
+                    + "(обычно D3D11VA), почти не грузит процессор; если он не сработает, переходит на программный. Процессор: "
+                    + "работает везде, но нагрузка выше — выбирайте, если картинка чёрная или с полосами.", 92);
 
                 f.AddHeader("Звук");
                 f.AddCheck("Передавать звук телефона", "android.audio");
                 f.AddCheck("Звук остаётся и на телефоне (Android 13 и новее)", "android.audiodup");
                 f.AddCombo("Запас по звуку", "android.audiobuf",
-                    new[] { "20 мс — минимальная задержка", "40 мс — обычно", "80 мс — если звук прерывается" },
-                    new[] { "20", "40", "80" });
+                    new[] { "40 мс — обычно", "80 мс — если звук прерывается" },
+                    new[] { "40", "80" });
                 f.Depend("android.audio", "android.audiodup");
 
                 f.AddHeader("Телефон");

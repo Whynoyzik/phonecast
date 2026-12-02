@@ -20,7 +20,7 @@ PhoneCast — окно с кнопками поверх этих двух про
   Окно с экраном телефона нельзя сворачивать.
 - **Профиль.** Готовые наборы настроек: обычный, минимальная задержка, максимум качества, слабый компьютер.
 - **Настройки.** Кнопка в каждом блоке: качество, частота кадров, звук; для Android ещё разрешение, битрейт, кодек, декодер.
-- **«Записать лог».** Один текстовый файл для разбора проблем.
+- **«Записать лог».** Технический отчёт без IP-адресов, имён компьютеров и телефонов. В отчёт входят только журналы формата 0.6.5 и новее.
 
 Телефон и компьютер должны быть в одной сети Wi‑Fi; лучше всего — 5 ГГц.
 Подробная инструкция лежит в архиве программы как `Инструкция.txt` (исходник — `packaging/user-guide.txt`).
@@ -37,24 +37,23 @@ PhoneCast — окно с кнопками поверх этих двух про
 ## Устройство
 
 ```
-app/          исходники PhoneCast.exe (C# 5, WinForms)
+app/          исходники PhoneCast.exe (C# 12, WinForms)
 uxplay/       настройки UxPlay (uxplayrc), наш патч, запуск в консоли для диагностики
 packaging/    сборка архива: скрипт, инструкция пользователя, список лицензий
-build.cmd     сборка рабочей копии в build/
+design/       тексты всех меню/окон для Figma (json/csv/md)
+build.cmd     сборка рабочей копии в build/ (test по умолчанию, release по аргументу)
+global.json   фиксирует версию .NET SDK (8.0.404)
 ```
 
-| Файл в `app/` | Что делает |
+| Путь в `app/` | Что делает |
 |---|---|
-| `PhoneCast.cs` | главное окно, приём iPhone, связь с OBS |
-| `Android.cs` | adb, поиск телефона, запуск scrcpy, переподключение, учёт частоты кадров |
-| `Guide.cs`, `Qr.cs` | окно «Подключить телефон»: шаги, QR‑код, ввод кода вручную |
-| `Settings.cs`, `SettingsForms.cs` | `PhoneCast.ini`, окна настроек, командные строки UxPlay и scrcpy |
-| `Profiles.cs` | строка «Профиль» |
-| `Firewall.cs` | одно разрешение в брандмауэре Windows вместо нескольких запросов |
-| `Updater.cs` | обновление scrcpy с GitHub с проверкой SHA‑256 |
-| `Log.cs` | журнал, отчёт «Записать лог», номер версии |
-| `Common.cs` | общий запуск внешних программ и вид вспомогательных окон |
-| `Latency.cs` | замер задержки — только в тестовой сборке |
+| `Program.cs` | точка входа и служебные режимы командной строки |
+| `UI/MainForm.cs` | главное окно, управление приёмом iPhone и разбор вывода UxPlay |
+| `Android/` | поиск и подключение телефона через adb, QR‑код, запуск и обновление scrcpy |
+| `Configuration/` | `PhoneCast.ini`, окна настроек, профили и параметры запуска UxPlay и scrcpy |
+| `Obs/ObsClient.cs` | добавление источника захвата и настройка его рамки через OBS WebSocket |
+| `Diagnostics/` | журнал, отчёт «Записать лог», номер версии, тестовые счётчик FPS и замер задержки |
+| `Infrastructure/` | запуск и завершение дочерних процессов, сеть, брандмауэр, тёмная тема и JSON |
 
 Патч к UxPlay (`uxplay/phonecast.patch`):
 
@@ -71,15 +70,16 @@ build.cmd     сборка рабочей копии в build/
 1. **UxPlay.** Ветку master на коммите `05b0275` положить в `third_party/uxplay`, применить `uxplay/phonecast.patch`,
    собрать в терминале UCRT64 (`cmake .. -G Ninja && ninja`) и установить в `C:\msys64\ucrt64`.
 2. **scrcpy.** Официальный выпуск для Windows распаковать в `third_party/scrcpy/scrcpy-win64-vX.Y.Z`.
-3. **Программа.** `build.cmd` → `build/PhoneCast.exe`. Используется компилятор C# из .NET Framework 4,
-   поэтому код в рамках C# 5. Номер версии — `AppInfo.Version` в `app/Log.cs`.
+3. **Программа.** `build.cmd` → `build/PhoneCast.exe` (self-contained .NET 8 WinForms x64).
+   `build.cmd` без аргументов — тестовая сборка с замером задержки; `build.cmd release` — рабочая;
+   `build.cmd ios` / `ios-test` — iOS-вариант. Номер версии — `AppInfo.Version` в `app/Diagnostics/Log.cs`.
 4. **Архив для раздачи.**
 
    ```
    MSYSTEM=UCRT64 C:/msys64/usr/bin/bash.exe -lc "cd ./PhoneCast && bash packaging/make-package.sh <версия> [full|ios]"
    ```
 
-   Получается `dist/PhoneCast-<версия>.zip`; на чужом компьютере MSYS2 не нужен. Вариант `ios` — без Android и scrcpy.
+   Получается `dist/PhoneCast-<версия>.zip`; на чужом компьютере MSYS2 и установленный .NET не нужны. Вариант `ios` — без Android и scrcpy.
    Версия с `-test` — тестовая сборка с замером задержки; без `-test` — рабочая, кода замера в ней нет.
 
 Служебные режимы `PhoneCast.exe` без главного окна: `--selftest файл`, `--report файл`, `--args файл`,
@@ -87,4 +87,5 @@ build.cmd     сборка рабочей копии в build/
 
 ## Лицензии
 
-UxPlay — GPL‑3, scrcpy и adb — Apache 2.0, GStreamer и FFmpeg — LGPL. Полный список — `packaging/licenses.txt`.
+UxPlay — GPL‑3, scrcpy и adb — Apache 2.0, GStreamer — LGPL, FFmpeg в MSYS2 — GPLv3, .NET 8 — MIT.
+Полный список — `packaging/licenses.txt`.

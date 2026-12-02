@@ -19,6 +19,14 @@ namespace PhoneCast
         Timer timer;
         bool busy, done, paired;
 
+        // Автоматическое сопряжение: не больше трёх попыток на один адрес службы, с паузой 2 → 4 → 8 с.
+        // Пока телефон не сменил адрес (не перезапустил «Отладку по Wi‑Fi»), повторы прекращаются.
+        const int PairMaxAttempts = 3;
+        string pairAttemptAddress = "";
+        int pairFailures;
+        bool pairGaveUp;
+        long pairRetryAt;   // время (Environment.TickCount64), раньше которого новую попытку не делаем
+
         /// <summary>Серийный номер телефона, который только что связали (для запуска вывода именно с него).</summary>
         public string Serial;
         string seenPairingAddress = "";
@@ -28,7 +36,6 @@ namespace PhoneCast
         {
             Ui.Dialog(this, "Подключить телефон Android");
             ClientSize = new Size(860, 560);
-            BackColor = Color.White;
 
             StepsPanel steps = new StepsPanel();
             steps.SetBounds(0, 0, 520, 560);
@@ -36,6 +43,7 @@ namespace PhoneCast
             Label qrTitle = new Label();
             qrTitle.Text = "Шаг 3: наведите камеру на код";
             qrTitle.Font = new Font("Segoe UI Semibold", 11f);
+            qrTitle.ForeColor = Theme.Text;
             qrTitle.SetBounds(536, 20, 310, 26);
 
             PictureBox qr = new PictureBox();
@@ -45,7 +53,7 @@ namespace PhoneCast
 
             state = new Label();
             state.SetBounds(536, 354, 310, 84);
-            state.ForeColor = SystemColors.GrayText;
+            state.ForeColor = Theme.TextMuted;
             state.Text = "Жду, когда телефон отсканирует код…";
 
             LinkLabel manual = new LinkLabel();
@@ -54,23 +62,25 @@ namespace PhoneCast
             manual.LinkClicked += delegate { ManualPair(); };
 
             Label once = new Label();
-            once.ForeColor = SystemColors.GrayText;
+            once.ForeColor = Theme.TextMuted;
             once.Text = "Всё это делается один раз. Дальше достаточно нажать «Вывод экрана».";
             once.SetBounds(536, 476, 310, 40);
 
-            Button close = new Button();
+            Button close = new ThemedButton();
             close.Text = "Закрыть";
             close.SetBounds(736, 518, 110, 30);
             close.DialogResult = DialogResult.Cancel;
             CancelButton = close;
 
             Controls.AddRange(new Control[] { steps, qrTitle, qr, state, manual, once, close });
+            Theme.Apply(this);
 
             timer = new Timer();
             timer.Interval = 1200;
             timer.Tick += delegate { Poll(); };
-            Shown += delegate { AppLog.Write("окно подключения Android открыто, имя службы " + pairName); timer.Start(); };
+            Shown += delegate { AppLog.Write("окно подключения Android открыто"); timer.Start(); };
             FormClosed += delegate { timer.Stop(); };
+            AutoScaleDimensions = new SizeF(96F, 96F);
         }
 
         static string RandomText(int length)
@@ -86,7 +96,6 @@ namespace PhoneCast
 
         void SetState(string text, Color color)
         {
-            AppLog.Write("подключение Android: " + text);
             if (IsDisposed) return;
             state.Text = text;
             state.ForeColor = color;
@@ -121,34 +130,62 @@ namespace PhoneCast
                 foreach (MdnsService s in services)
                 {
                     if (!s.IsPairing) continue;
-                    seenPairingAddress = s.Address;
-                    if (s.Name == pairName) mine = s;
+                    // Адрес для ручного ввода берём только от нашей службы: рядом могут ждать сопряжения другие телефоны.
+                    if (s.Name == pairName) { mine = s; seenPairingAddress = s.Address; }
                 }
                 if (mine != null)
                 {
-                    AppLog.Write("телефон отсканировал код: " + mine.Address);
-                    await PairAndConnect(mine.Address, pairPassword);
+                    if (mine.Address != pairAttemptAddress)
+                    {
+                        // Телефон сменил адрес службы — это новый сеанс сопряжения, считаем попытки заново.
+                        pairAttemptAddress = mine.Address;
+                        pairFailures = 0;
+                        pairGaveUp = false;
+                        pairRetryAt = 0;
+                    }
+                    if (pairFailures >= PairMaxAttempts)
+                    {
+                        if (!pairGaveUp)
+                        {
+                            pairGaveUp = true;
+                            SetState("Связать автоматически не получилось. Нажмите «Код не сканируется? Ввести цифры вручную» "
+                                + "и введите код из раздела «Отладка по Wi‑Fi» на телефоне.", Theme.Warning);
+                        }
+                        return;
+                    }
+                    if (Environment.TickCount64 < pairRetryAt) return;   // пауза после неудачной попытки
+                    AppLog.Write("телефон отсканировал код");
+                    if (!await PairAndConnect(mine.Address, pairPassword))
+                    {
+                        pairFailures++;
+                        // 2 с, 4 с, 8 с: не заваливаем телефон и adb одинаковыми командами подряд.
+                        int delay = 2000 << Math.Min(pairFailures - 1, 2);
+                        pairRetryAt = Environment.TickCount64 + Math.Min(delay, 8000);
+                        AppLog.Write("сопряжение не удалось, попытка " + pairFailures + " из " + PairMaxAttempts
+                            + ", следующая через " + Math.Min(delay, 8000) / 1000 + " с");
+                    }
                 }
             }
             catch (Exception ex)
             {
-                SetState("Ошибка поиска телефона: " + ex.Message, Color.Firebrick);
+                AppLog.Write("подключение Android: ошибка поиска " + AppLog.ErrorCode(ex));
+                SetState("Ошибка поиска телефона: " + ex.Message, Theme.Error);
             }
             finally { busy = false; }
         }
 
-        async Task PairAndConnect(string address, string code)
+        async Task<bool> PairAndConnect(string address, string code)
         {
-            SetState("Телефон найден, связываю…", SystemColors.ControlText);
+            SetState("Телефон найден, связываю…", Theme.Text);
             string output = "";
             bool pairedNow = await Task.Run(() => Adb.Pair(address, code, out output));
-            if (IsDisposed) return;
+            if (IsDisposed) return false;
             if (!pairedNow)
             {
-                SetState("Не удалось связать телефон:\n" + output, Color.Firebrick);
-                return;
+                SetState("Не удалось связать телефон:\n" + output, Theme.Error);
+                return false;
             }
-            SetState("Связано. Подключаюсь…", SystemColors.ControlText);
+            SetState("Связано. Подключаюсь…", Theme.Text);
             string host = address.Substring(0, address.LastIndexOf(':'));
             bool connected = false;
             // После сопряжения телефон объявляет службу подключения — обычно в течение пары секунд.
@@ -158,11 +195,11 @@ namespace PhoneCast
                 if (found != null) { Serial = found; connected = true; }
                 if (!connected)
                 {
-                    if (attempt == 5) SetState("Связано. Жду, когда телефон появится в сети — это может занять до полминуты…", SystemColors.ControlText);
+                    if (attempt == 5) SetState("Связано. Жду, когда телефон появится в сети — это может занять до полминуты…", Theme.Text);
                     await Task.Delay(1000);
                 }
             }
-            if (IsDisposed) return;
+            if (IsDisposed) return true;
             if (connected)
             {
                 done = true;
@@ -174,8 +211,9 @@ namespace PhoneCast
                 // Не сдаёмся: телефон уже связан, и как только он появится в сети, окно закроется само.
                 paired = true;
                 pairedHost = host;
-                SetState("Телефон связан, но пока не виден в сети. Окно закроется само, как только он появится.\nЕсли этого не происходит — выключите и включите «Отладку по Wi‑Fi» на телефоне.", Color.DarkOrange);
+                SetState("Телефон связан, но пока не виден в сети. Окно закроется само, как только он появится.\nЕсли этого не происходит — выключите и включите «Отладку по Wi‑Fi» на телефоне.", Theme.Warning);
             }
+            return true;
         }
 
         async void ManualPair()
@@ -187,7 +225,11 @@ namespace PhoneCast
                 if (IsDisposed || done) return;
                 busy = true;
                 try { await PairAndConnect(f.Address, f.Code); }
-                catch (Exception ex) { SetState("Не удалось связать телефон: " + ex.Message, Color.Firebrick); }
+                catch (Exception ex)
+                {
+                    AppLog.Write("подключение Android: ошибка ручного сопряжения " + AppLog.ErrorCode(ex));
+                    SetState("Не удалось связать телефон: " + ex.Message, Theme.Error);
+                }
                 finally { busy = false; }
             }
         }
@@ -226,23 +268,24 @@ namespace PhoneCast
             address.Text = knownAddress;
 
             Label found = new Label();
-            found.ForeColor = SystemColors.GrayText;
+            found.ForeColor = Theme.TextMuted;
             found.Text = knownAddress.Length > 0 ? "Адрес найден автоматически — проверьте, что он совпадает с телефоном." : "";
             found.SetBounds(16, 150, 388, 36);
 
-            Button ok = new Button();
+            Button ok = new ThemedButton();
             ok.Text = "Подключить";
             ok.SetBounds(184, 194, 110, 30);
+            Theme.Primary(ok);
             ok.Click += delegate
             {
                 if (Code.Length != 6 || Address.IndexOf(':') < 0)
                 {
-                    MessageBox.Show(this, "Введите 6 цифр кода и адрес с портом, как на экране телефона.", Text);
+                    NoticeDialog.Show(this, "Введите 6 цифр кода и адрес с портом, как на экране телефона.", Text);
                     return;
                 }
                 DialogResult = DialogResult.OK;
             };
-            Button cancel = new Button();
+            Button cancel = new ThemedButton();
             cancel.Text = "Отмена";
             cancel.SetBounds(300, 194, 104, 30);
             cancel.DialogResult = DialogResult.Cancel;
@@ -250,16 +293,27 @@ namespace PhoneCast
             CancelButton = cancel;
 
             Controls.AddRange(new Control[] { hint, l1, code, l2, address, found, ok, cancel });
+            Theme.Apply(this);
+            AutoScaleDimensions = new SizeF(96F, 96F);
         }
     }
 
     /// <summary>Три шага со схематичными экранами телефона. Это схемы, а не снимки: названия пунктов у производителей немного отличаются.</summary>
     class StepsPanel : Panel
     {
+        /// <summary>
+        /// Шрифт в пиксельных единицах: вся схема нарисована в координатах при 96 точках на дюйм,
+        /// а масштаб экрана добавляет ScaleTransform в OnPaint. В пунктах шрифт масштабировался бы дважды.
+        /// </summary>
+        static Font Px(string family, float pixels, FontStyle style)
+        {
+            return new Font(family, pixels, style, GraphicsUnit.Pixel);
+        }
+
         public StepsPanel()
         {
             DoubleBuffered = true;
-            BackColor = Color.FromArgb(246, 247, 249);
+            BackColor = Theme.Background;
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -270,12 +324,17 @@ namespace PhoneCast
             float k = g.DpiX / 96f;
             g.ScaleTransform(k, k);
 
-            using (Font title = new Font("Segoe UI Semibold", 12f))
-                g.DrawString("Как подключить телефон", title, Brushes.Black, 20, 16);
+            // Тонкая линия отделяет схемы от правой части с QR-кодом.
+            using (Pen divider = new Pen(Theme.Border))
+                g.DrawLine(divider, ClientSize.Width / k - 1, 16, ClientSize.Width / k - 1, ClientSize.Height / k - 16);
+
+            using (SolidBrush text = new SolidBrush(Theme.Text))
+            using (Font title = Px("Segoe UI Semibold", 16f, FontStyle.Regular))
+                g.DrawString("Как подключить телефон", title, text, 20, 16);
 
             DrawStep(g, 0, "1", "Включите режим разработчика",
-                "Настройки → «Сведения о телефоне» → «Сведения о ПО». Семь раз подряд нажмите «Номер сборки».",
-                "Сведения о ПО", new[] { "Версия One UI", "Версия Android", "Номер сборки", "Версия ядра" }, 2, false, "нажать 7 раз");
+                "Настройки → «О телефоне» (на Samsung — «Сведения о телефоне»). Найдите «Номер сборки» и нажмите его семь раз подряд.",
+                "О телефоне", new[] { "Имя устройства", "Версия Android", "Номер сборки", "Версия ядра" }, 2, false, "нажать 7 раз");
             DrawStep(g, 1, "2", "Включите отладку по Wi‑Fi",
                 "Настройки → «Параметры разработчика». Включите «Отладка по Wi‑Fi» (или «Беспроводная отладка»). Телефон должен быть в той же сети Wi‑Fi, что и компьютер.",
                 "Параметры разработчика", new[] { "Отладка по USB", "Отладка по Wi‑Fi", "Отчёт об ошибке", "Не выключать экран" }, 1, true, "включить");
@@ -291,18 +350,20 @@ namespace PhoneCast
             // схема экрана телефона
             RectangleF phone = new RectangleF(20, top, 168, 150);
             using (GraphicsPath path = Rounded(phone, 12))
-            using (Pen border = new Pen(Color.FromArgb(60, 64, 72), 2f))
+            using (SolidBrush fill = new SolidBrush(Theme.Surface))
+            using (Pen border = new Pen(Theme.Border, 2f))
             {
-                g.FillPath(Brushes.White, path);
+                g.FillPath(fill, path);
                 g.DrawPath(border, path);
             }
-            using (Font small = new Font("Segoe UI", 7.5f))
-            using (Font smallBold = new Font("Segoe UI Semibold", 7.5f))
-            using (SolidBrush mark = new SolidBrush(Color.FromArgb(225, 238, 255)))
-            using (Pen markPen = new Pen(Color.FromArgb(40, 110, 220), 1.5f))
-            using (SolidBrush blue = new SolidBrush(Color.FromArgb(40, 110, 220)))
+            using (Font small = Px("Segoe UI", 10f, FontStyle.Regular))
+            using (Font smallBold = Px("Segoe UI Semibold", 10f, FontStyle.Regular))
+            using (SolidBrush mark = new SolidBrush(Theme.AccentSoft))
+            using (Pen markPen = new Pen(Theme.Accent, 1.5f))
+            using (SolidBrush blue = new SolidBrush(Theme.Accent))
+            using (SolidBrush textBrush = new SolidBrush(Theme.Text))
             {
-                g.DrawString("‹ " + screenTitle, smallBold, Brushes.Black, phone.X + 8, phone.Y + 8);
+                g.DrawString("‹ " + screenTitle, smallBold, textBrush, phone.X + 8, phone.Y + 8);
                 for (int i = 0; i < rows.Length; i++)
                 {
                     RectangleF row = new RectangleF(phone.X + 6, phone.Y + 30 + i * 28, phone.Width - 12, 25);
@@ -314,32 +375,35 @@ namespace PhoneCast
                             g.DrawPath(markPen, rp);
                         }
                     }
-                    g.DrawString(rows[i], small, Brushes.Black, new RectangleF(row.X + 5, row.Y + 5, row.Width - (toggle && i == highlight ? 34 : 8), 16));
+                    g.DrawString(rows[i], small, textBrush, new RectangleF(row.X + 5, row.Y + 5, row.Width - (toggle && i == highlight ? 34 : 8), 16));
                     if (toggle && i == highlight)
                     {
                         RectangleF sw = new RectangleF(row.Right - 28, row.Y + 7, 22, 11);
                         using (GraphicsPath sp = Rounded(sw, 5.5f)) g.FillPath(blue, sp);
-                        g.FillEllipse(Brushes.White, sw.Right - 10, sw.Y + 1.5f, 8, 8);
+                        using (SolidBrush knob = new SolidBrush(Theme.Background))
+                            g.FillEllipse(knob, sw.Right - 10, sw.Y + 1.5f, 8, 8);
                     }
                 }
             }
 
             // номер и текст шага
-            using (SolidBrush circle = new SolidBrush(Color.FromArgb(40, 110, 220)))
-            using (Font num = new Font("Segoe UI Semibold", 11f))
-            using (Font head = new Font("Segoe UI Semibold", 10.5f))
-            using (Font body = new Font("Segoe UI", 9.5f))
-            using (Font act = new Font("Segoe UI Semibold", 8.5f))
-            using (SolidBrush gray = new SolidBrush(Color.FromArgb(70, 74, 82)))
+            using (SolidBrush marker = new SolidBrush(Theme.Accent))
+            using (SolidBrush markerText = new SolidBrush(Theme.Background))
+            using (Font num = Px("Segoe UI Semibold", 15f, FontStyle.Regular))
+            using (Font head = Px("Segoe UI Semibold", 14f, FontStyle.Regular))
+            using (Font body = Px("Segoe UI", 13f, FontStyle.Regular))
+            using (Font act = Px("Segoe UI Semibold", 11f, FontStyle.Regular))
+            using (SolidBrush gray = new SolidBrush(Theme.TextMuted))
+            using (SolidBrush textBrush = new SolidBrush(Theme.Text))
             {
-                g.FillEllipse(circle, 204, top + 2, 26, 26);
-                StringFormat center = new StringFormat();
+                g.FillRectangle(marker, 204, top + 2, 26, 26);
+                using StringFormat center = new StringFormat();
                 center.Alignment = StringAlignment.Center;
                 center.LineAlignment = StringAlignment.Center;
-                g.DrawString(number, num, Brushes.White, new RectangleF(204, top + 2, 26, 26), center);
-                g.DrawString(title, head, Brushes.Black, 238, top + 4);
+                g.DrawString(number, num, markerText, new RectangleF(204, top + 2, 26, 26), center);
+                g.DrawString(title, head, textBrush, 238, top + 4);
                 g.DrawString(text, body, gray, new RectangleF(204, top + 36, 300, 92));
-                g.DrawString("На схеме: " + action + " выделенную строку", act, circle, 204, top + 130);
+                g.DrawString("На схеме: " + action + " выделенную строку", act, marker, 204, top + 130);
             }
         }
 

@@ -14,9 +14,9 @@ using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
 using System.Net;
-using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -80,7 +80,8 @@ namespace PhoneCast
         }
 
         /// <summary>Находит зелёную рамку и читает время. Возвращает -1, если кадра нет или он нечёткий.</summary>
-        public static int Decode(Bitmap src)
+        /// <param name="buffer">Массив пикселей для повторного использования между кадрами (растёт один раз при смене размера).</param>
+        public static int Decode(Bitmap src, ref byte[] buffer)
         {
             int w = src.Width, h = src.Height;
             if (w < 40 || h < 40) return -1;
@@ -88,10 +89,11 @@ namespace PhoneCast
             try
             {
                 BitmapData d = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-                byte[] px = new byte[d.Stride * h];
-                Marshal.Copy(d.Scan0, px, 0, px.Length);
-                int stride = d.Stride;
+                int stride = d.Stride, size = stride * h;
+                if (buffer == null || buffer.Length < size) buffer = new byte[size];
+                Marshal.Copy(d.Scan0, buffer, 0, size);
                 bmp.UnlockBits(d);
+                byte[] px = buffer;
 
                 // 1. Рамка: ярко-зелёные точки.
                 int minX = w, minY = h, maxX = -1, maxY = -1, count = 0;
@@ -153,6 +155,13 @@ namespace PhoneCast
             }
         }
 
+        /// <summary>Разовый разбор снимка (без повторного использования буфера).</summary>
+        public static int Decode(Bitmap src)
+        {
+            byte[] buffer = null;
+            return Decode(src, ref buffer);
+        }
+
         /// <summary>Сколько миллисекунд прошло от времени, записанного в кадре, до момента now (с учётом круга).</summary>
         public static double Age(int value, double now)
         {
@@ -172,9 +181,10 @@ namespace PhoneCast
 <style>html,body{margin:0;height:100%;background:#808080;overflow:hidden}canvas{display:block;width:100vw;height:100vh}</style>
 </head><body><canvas id=c></canvas><script>
 var c=document.getElementById('c'),g=c.getContext('2d'),off=null,samples=[],selftest=location.search.indexOf('selftest')>=0,lastSnap=0;
+var base=location.pathname.replace(/\/$/,'');
 function size(){var d=window.devicePixelRatio||1;c.width=Math.round(innerWidth*d);c.height=Math.round(innerHeight*d);}
 addEventListener('resize',size);size();
-function sync(){var t0=performance.now(),x=new XMLHttpRequest();x.open('GET','/t?'+Math.random(),true);
+function sync(){var t0=performance.now(),x=new XMLHttpRequest();x.open('GET',base+'/t?'+Math.random(),true);
 x.onload=function(){var t1=performance.now(),rtt=t1-t0,s=parseFloat(x.responseText);if(isNaN(s))return;
 samples.push({rtt:rtt,off:s+rtt/2-t1});if(samples.length>20)samples.shift();
 var b=samples[0];for(var i=1;i<samples.length;i++)if(samples[i].rtt<b.rtt)b=samples[i];off=b.off;};
@@ -188,7 +198,7 @@ g.fillStyle='#00ff00';g.fillRect(0,0,W,b);g.fillRect(0,H-b,W,b);g.fillRect(0,0,b
 if(off===null){g.fillStyle='#000';g.font=Math.round(m/14)+'px sans-serif';g.textAlign='center';g.fillText('Связь с компьютером…',W/2,H/2);return;}
 var v=Math.floor(performance.now()+off)&0xFFFFF,pk=v|(cs(v)<<20),gx=b+p,gy=b+p,gw=W-2*(b+p),gh=H-2*(b+p),cw=gw/4,ch=gh/6;
 for(var i=0;i<24;i++){g.fillStyle=((pk>>i)&1)?'#ffffff':'#000000';g.fillRect(gx+(i%4)*cw,gy+Math.floor(i/4)*ch,Math.ceil(cw),Math.ceil(ch));}
-if(selftest&&performance.now()-lastSnap>700){lastSnap=performance.now();var y=new XMLHttpRequest();y.open('POST','/snap',true);y.setRequestHeader('X-Value',String(v));y.send(c.toDataURL('image/png'));}}
+if(selftest&&performance.now()-lastSnap>700){lastSnap=performance.now();var y=new XMLHttpRequest();y.open('POST',base+'/snap',true);y.setRequestHeader('X-Value',String(v));y.send(c.toDataURL('image/png'));}}
 requestAnimationFrame(draw);
 </script></body></html>";
     }
@@ -199,11 +209,31 @@ requestAnimationFrame(draw);
         TcpListener listener;
         Thread thread;
         volatile bool running;
+
+        // Одноразовый код на один замер: страница открывается только по адресу с ним, поэтому
+        // посторонний в домашней сети не найдёт сервер и не пришлёт свой «снимок».
+        readonly string token = NewToken();
+
         public Action<string, int> OnSnapshot;   // dataURL снимка и значение, которое страница нарисовала
 
-        public void Start(bool loopbackOnly)
+        /// <summary>Адрес страницы для телефона.</summary>
+        public string Url(string host) { return "http://" + host + ":" + LatencyCode.Port + "/" + token + "/"; }
+
+        /// <summary>Короткий случайный код из букв и цифр без похожих друг на друга символов.</summary>
+        static string NewToken()
         {
-            listener = new TcpListener(loopbackOnly ? IPAddress.Loopback : IPAddress.Any, LatencyCode.Port);
+            const string alphabet = "abcdefghijkmnpqrstuvwxyz23456789";
+            byte[] bytes = new byte[8];
+            using (RandomNumberGenerator rng = RandomNumberGenerator.Create()) rng.GetBytes(bytes);
+            char[] chars = new char[bytes.Length];
+            for (int i = 0; i < bytes.Length; i++) chars[i] = alphabet[bytes[i] % alphabet.Length];
+            return new string(chars);
+        }
+
+        /// <summary>Слушаем только адрес компьютера в домашней сети (или 127.0.0.1 для самопроверки).</summary>
+        public void Start(IPAddress address)
+        {
+            listener = new TcpListener(address, LatencyCode.Port);
             listener.Start();
             running = true;
             thread = new Thread(Loop);
@@ -215,6 +245,20 @@ requestAnimationFrame(draw);
         {
             running = false;
             try { if (listener != null) listener.Stop(); } catch { }
+        }
+
+        /// <summary>Убирает правило брандмауэра, созданное для замера: постоянное разрешение больше не нужно.</summary>
+        public static void RemoveFirewallRule()
+        {
+            try
+            {
+                bool ok = Proc.RunElevated("netsh advfirewall firewall delete rule name=\"PhoneCast (замер задержки)\"");
+                AppLog.Write("брандмауэр (замер задержки): правило " + (ok ? "удалено" : "не удалено"));
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write("брандмауэр (замер задержки): правило не удалено: " + AppLog.ErrorCode(ex));
+            }
         }
 
         void Loop()
@@ -249,6 +293,8 @@ requestAnimationFrame(draw);
                     string[] first = lines[0].Split(' ');
                     if (first.Length < 2) return;
                     string method = first[0], path = first[1];
+                    int query = path.IndexOf('?');
+                    string route = query >= 0 ? path.Substring(0, query) : path;
                     int length = 0, value = -1;
                     foreach (string l in lines)
                     {
@@ -259,15 +305,17 @@ requestAnimationFrame(draw);
                         if (k == "x-value") int.TryParse(v, out value);
                     }
 
-                    if (method == "GET" && path.StartsWith("/t"))
+                    // Все адреса начинаются с одноразового кода: /код/, /код/t, /код/snap.
+                    string prefix = "/" + token;
+                    if (method == "GET" && route == prefix + "/t")
                     {
                         Reply(s, "200 OK", "text/plain", LatencyCode.NowMs.ToString("F3", CultureInfo.InvariantCulture));
                     }
-                    else if (method == "GET" && (path == "/" || path.StartsWith("/?")))
+                    else if (method == "GET" && (route == prefix || route == prefix + "/"))
                     {
                         Reply(s, "200 OK", "text/html; charset=utf-8", LatencyPage.Html);
                     }
-                    else if (method == "POST" && path == "/snap" && OnSnapshot != null && length > 0 && length < 20000000)
+                    else if (method == "POST" && route == prefix + "/snap" && OnSnapshot != null && length > 0 && length < 20000000)
                     {
                         byte[] body = new byte[length];
                         int read = 0;
@@ -295,20 +343,8 @@ requestAnimationFrame(draw);
             s.Write(body, 0, body.Length);
         }
 
-        /// <summary>Адрес компьютера в домашней сети (Wi‑Fi или Ethernet со шлюзом, не VPN).</summary>
-        public static string LocalAddress()
-        {
-            foreach (NetworkInterface n in NetworkInterface.GetAllNetworkInterfaces())
-            {
-                if (n.OperationalStatus != OperationalStatus.Up) continue;
-                if (n.NetworkInterfaceType != NetworkInterfaceType.Ethernet && n.NetworkInterfaceType != NetworkInterfaceType.Wireless80211) continue;
-                IPInterfaceProperties ip = n.GetIPProperties();
-                if (ip.GatewayAddresses.Count == 0) continue;
-                foreach (UnicastIPAddressInformation a in ip.UnicastAddresses)
-                    if (a.Address.AddressFamily == AddressFamily.InterNetwork) return a.Address.ToString();
-            }
-            return null;
-        }
+        /// <summary>Адрес компьютера в домашней сети, доступный телефону (см. Net.HomeAddress).</summary>
+        public static string LocalAddress(string phoneAddress) { return Net.HomeAddress(phoneAddress); }
     }
 
     /// <summary>Снимок одного окна (окна с экраном телефона), без захвата остального экрана.</summary>
@@ -326,6 +362,10 @@ requestAnimationFrame(draw);
         [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
         [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out RECT r);
         [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+        [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+
+        /// <summary>Окно ещё существует (не закрылось между кадрами замера).</summary>
+        public static bool Alive(IntPtr h) { return h != IntPtr.Zero && IsWindow(h); }
 
         /// <summary>Видимое окно заданного класса у процесса pid (pid = 0 — у любого процесса).</summary>
         public static IntPtr Find(int pid, string className)
@@ -362,6 +402,36 @@ requestAnimationFrame(draw);
                 if (!ok) { bmp.Dispose(); return null; }
             }
             return bmp;
+        }
+
+        /// <summary>
+        /// Многоразовый снимок одного окна: Bitmap создаётся заново только при смене размера окна,
+        /// поэтому в замере (10 кадров в секунду) не копится мусор от сотен выделенных битмапов.
+        /// </summary>
+        public class Grabber
+        {
+            Bitmap bmp;
+
+            public Bitmap Capture(IntPtr h)
+            {
+                RECT r;
+                if (!GetClientRect(h, out r)) return null;
+                int w = r.Right - r.Left, hh = r.Bottom - r.Top;
+                if (w <= 0 || hh <= 0) return null;
+                if (bmp == null || bmp.Width != w || bmp.Height != hh)
+                {
+                    if (bmp != null) bmp.Dispose();
+                    bmp = new Bitmap(w, hh, PixelFormat.Format32bppArgb);
+                }
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    IntPtr dc = g.GetHdc();
+                    bool ok = PrintWindow(h, dc, 3);
+                    g.ReleaseHdc(dc);
+                    if (!ok) return null;
+                }
+                return bmp;
+            }
         }
     }
 
@@ -412,33 +482,45 @@ requestAnimationFrame(draw);
 
         void Loop()
         {
+            WindowShot.Grabber grabber = new WindowShot.Grabber();
+            byte[] pixels = null;
+            IntPtr handle = IntPtr.Zero;
+            string sourceName = "";
             while (running)
             {
-                MirrorWindow mw = null;
-                try { mw = find(); } catch { }
-                if (mw == null || mw.Handle == IntPtr.Zero)
+                // Окно ищем только когда прежнее закрылось: перебор всех окон на каждом кадре дорог,
+                // а окно вывода живёт весь замер. Геометрию и Bitmap тоже кэширует Grabber.
+                if (!WindowShot.Alive(handle))
                 {
-                    lock (gate) { state = "Окно с экраном телефона не найдено — включите вывод экрана."; source = ""; }
-                    Thread.Sleep(300);
-                    continue;
+                    MirrorWindow mw = null;
+                    try { mw = find(); } catch { }
+                    if (mw == null || mw.Handle == IntPtr.Zero)
+                    {
+                        lock (gate) { state = "Окно с экраном телефона не найдено — включите вывод экрана."; source = ""; }
+                        Thread.Sleep(300);
+                        continue;
+                    }
+                    handle = mw.Handle;
+                    sourceName = mw.Source;
                 }
                 double t0 = LatencyCode.NowMs;
                 Bitmap bmp = null;
-                try { bmp = WindowShot.Capture(mw.Handle); } catch { }
+                try { bmp = grabber.Capture(handle); } catch { }
                 double t1 = LatencyCode.NowMs;
                 if (bmp == null)
                 {
-                    lock (gate) { state = "Не удаётся снять окно с экраном телефона."; source = mw.Source; }
+                    // Вывод могли перезапустить: в следующий раз ищем окно заново.
+                    handle = IntPtr.Zero;
+                    lock (gate) { state = "Не удаётся снять окно с экраном телефона."; source = sourceName; }
                     Thread.Sleep(300);
                     continue;
                 }
-                int v;
-                using (bmp) v = LatencyCode.Decode(bmp);
+                int v = LatencyCode.Decode(bmp, ref pixels);
                 double now = (t0 + t1) / 2;
                 lock (gate)
                 {
                     captures++;
-                    source = mw.Source;
+                    source = sourceName;
                     if (v < 0)
                     {
                         decodeFail++;
@@ -469,7 +551,9 @@ requestAnimationFrame(draw);
                     }
                     while (recent.Count > 0 && now - recent[0][0] > 10000) recent.RemoveAt(0);
                 }
-                Thread.Sleep(2);
+                // 9 мс: около 100 снимков в секунду — хватает, чтобы ловить даже смену кадров 120 Гц,
+                // и процессор не занят бесконечными копиями, как при Sleep(2).
+                Thread.Sleep(9);
             }
         }
 
@@ -518,22 +602,34 @@ requestAnimationFrame(draw);
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
         Label big, line1, line2, line3;
 
-        public LatencyForm(Func<MirrorWindow> find)
+        /// <summary>
+        /// Подсказка, если телефон не открыл страницу: сервер слушает только домашний адрес компьютера,
+        /// поэтому телефон должен быть в той же сети Wi‑Fi.
+        /// </summary>
+        string Hint(string ip)
+        {
+            if (ip == null) return "";
+            return "Страница открывается только по адресу " + ip + ": телефон должен быть в той же сети Wi‑Fi.\n\n";
+        }
+
+        public LatencyForm(Func<MirrorWindow> find, string phoneAddress, bool createdFirewallRule)
         {
             meter = new LatencyMeter(find);
             Ui.Dialog(this, "Замер задержки (тестовая сборка)");
             MinimizeBox = true;
             ClientSize = new Size(640, 420);
 
-            string ip = LatencyServer.LocalAddress();
-            string url = ip != null ? "http://" + ip + ":" + LatencyCode.Port + "/" : null;
+            string ip = LatencyServer.LocalAddress(phoneAddress);
+            // Адрес страницы содержит одноразовый код этого замера.
+            string url = ip != null ? server.Url(ip) : null;
 
             Label steps = new Label();
-            steps.SetBounds(16, 14, 330, 190);
+            steps.SetBounds(16, 14, 370, 226);
             steps.Text = "1. Включите вывод экрана телефона (iPhone или Android).\n\n"
                 + "2. На телефоне наведите камеру на код справа и откройте страницу в браузере"
-                + (url != null ? " (или введите адрес " + url + ")" : "") + ".\n\n"
+                + (url != null ? " (адрес: " + url + ")" : "") + ".\n\n"
                 + "3. Оставьте страницу открытой и не трогайте экран: замер идёт сам.\n\n"
+                + Hint(ip)
                 + "Задержка — время от кадра на экране телефона до того же кадра на компьютере.";
 
             PictureBox qr = new PictureBox();
@@ -542,27 +638,29 @@ requestAnimationFrame(draw);
             if (url != null) qr.Image = Qr.Render(url, 6);
 
             big = new Label();
-            big.Font = new Font("Segoe UI Semibold", 26f);
+            big.Font = new Font("Consolas", 24f, FontStyle.Bold);
+            big.ForeColor = Theme.Accent;
             big.SetBounds(16, 240, 600, 50);
             line1 = new Label();
             line1.SetBounds(18, 294, 606, 22);
             line2 = new Label();
             line2.SetBounds(18, 318, 606, 40);
             line3 = new Label();
-            line3.ForeColor = SystemColors.GrayText;
+            line3.ForeColor = Theme.TextMuted;
             line3.SetBounds(18, 360, 606, 22);
 
-            Button reset = new Button();
+            Button reset = new ThemedButton();
             reset.Text = "Сбросить";
             reset.SetBounds(400, 384, 110, 28);
             reset.Click += delegate { meter.Reset(); AppLog.Write("замер задержки: статистика сброшена"); };
-            Button close = new Button();
+            Button close = new ThemedButton();
             close.Text = "Закрыть";
             close.SetBounds(514, 384, 110, 28);
             close.DialogResult = DialogResult.Cancel;
             CancelButton = close;
 
             Controls.AddRange(new Control[] { steps, qr, big, line1, line2, line3, reset, close });
+            Theme.Apply(this);
 
             timer.Interval = 250;
             timer.Tick += delegate { ShowReport(); };
@@ -570,17 +668,20 @@ requestAnimationFrame(draw);
             {
                 try
                 {
-                    server.Start(false);
+                    // Слушаем адрес в домашней сети: телефон должен дотянуться до него, а не до 0.0.0.0.
+                    IPAddress bind = IPAddress.Any;
+                    if (ip != null) { try { bind = IPAddress.Parse(ip); } catch { } }
+                    server.Start(bind);
                 }
                 catch (Exception ex)
                 {
                     big.Text = "Ошибка";
                     line1.Text = "Не удалось открыть страницу для телефона: " + ex.Message;
-                    AppLog.Write("замер задержки: сервер не запущен: " + ex.Message);
+                    AppLog.Write("замер задержки: сервер не запущен: " + AppLog.ErrorCode(ex));
                     return;
                 }
                 if (url == null) line1.Text = "Не найден адрес компьютера в домашней сети.";
-                AppLog.Write("замер задержки: начат, страница " + (url ?? "(адрес не найден)"));
+                AppLog.Write(url != null ? "замер задержки: начат" : "замер задержки: адрес не найден");
                 meter.Start();
                 timer.Start();
                 ShowReport();
@@ -591,7 +692,10 @@ requestAnimationFrame(draw);
                 meter.Stop();
                 server.Stop();
                 AppLog.Write(meter.Summary());
+                // Разрешение в брандмауэре выдавалось только на этот замер — убираем правило за собой.
+                if (createdFirewallRule) LatencyServer.RemoveFirewallRule();
             };
+            AutoScaleDimensions = new SizeF(96F, 96F);
         }
 
         void ShowReport()
@@ -636,19 +740,39 @@ requestAnimationFrame(draw);
         {
             AppLog.Write("кнопка: Замер задержки");
             string exe = Application.ExecutablePath;
+            // Правило брандмауэра нужно только на время замера: запоминаем, создали ли его сейчас,
+            // чтобы убрать за собой при закрытии окна.
+            bool createdRule = false;
             if (!Firewall.IsAllowed(exe))
             {
-                DialogResult answer = MessageBox.Show(this,
+                DialogResult answer = NoticeDialog.Show(this,
                     "Для замера телефон открывает страницу с этого компьютера. Разрешить это в брандмауэре Windows?\n\n"
                     + "Нажмите «Да», затем «Да» в окне Windows.",
                     "Замер задержки", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
                 if (answer == DialogResult.Yes)
                 {
                     bool ok = Firewall.AllowServer(exe, LatencyCode.Port);
-                    AppLog.Write("брандмауэр (замер задержки): " + (ok && Firewall.IsAllowed(exe) ? "правило создано" : "правило не создано"));
+                    createdRule = ok && Firewall.IsAllowed(exe);
+                    AppLog.Write("брандмауэр (замер задержки): " + (createdRule ? "правило создано" : "правило не создано"));
                 }
             }
-            using (LatencyForm f = new LatencyForm(FindMirrorWindow)) f.ShowDialog(this);
+            using (LatencyForm f = new LatencyForm(FindMirrorWindow, PhoneHost(), createdRule)) f.ShowDialog(this);
+        }
+
+        /// <summary>
+        /// Адрес активного телефона для выбора сетевого интерфейса. Хранится только в памяти.
+        /// </summary>
+        string PhoneHost()
+        {
+            if (proc != null && iphoneStreamStart != DateTime.MinValue) return iphoneRemoteAddress;
+            string serial = scrcpyProc != null ? preferredSerial : null;
+            if (!string.IsNullOrEmpty(serial))
+            {
+                int colon = serial.LastIndexOf(':');
+                if (colon > 0 && IPAddress.TryParse(serial.Substring(0, colon), out IPAddress address))
+                    return address.ToString();
+            }
+            return null;
         }
     }
 
@@ -734,7 +858,10 @@ requestAnimationFrame(draw);
                         catch (Exception ex) { line = "error " + ex.Message; }
                         lock (g) sb.AppendLine(line);
                     };
-                    s.Start(true);
+                    s.Start(IPAddress.Loopback);
+                    // Страница отдаётся только по адресу с одноразовым кодом: пишем его в отчёт,
+                    // чтобы страницу можно было открыть в браузере.
+                    lock (g) sb.AppendLine("page=" + s.Url("127.0.0.1") + "?selftest");
                     Thread.Sleep(int.Parse(args[1]) * 1000);
                     s.Stop();
                     lock (g) File.WriteAllText(args[2], sb.ToString());
@@ -744,16 +871,20 @@ requestAnimationFrame(draw);
             return false;
         }
 
+        /// <summary>Пересохраняет снимок в JPEG заданного качества (как кадр, сжатый телефоном при передаче).</summary>
         static Bitmap Jpeg(Bitmap src, long quality)
         {
             ImageCodecInfo codec = null;
             foreach (ImageCodecInfo c in ImageCodecInfo.GetImageEncoders()) if (c.MimeType == "image/jpeg") codec = c;
-            EncoderParameters p = new EncoderParameters(1);
-            p.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, quality);
-            MemoryStream ms = new MemoryStream();
-            src.Save(ms, codec, p);
-            ms.Position = 0;
-            return new Bitmap(ms);
+            using (EncoderParameters p = new EncoderParameters(1))
+            using (MemoryStream ms = new MemoryStream())
+            {
+                p.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, quality);
+                src.Save(ms, codec, p);
+                ms.Position = 0;
+                // Bitmap поверх потока живёт, пока жив поток: возвращаем независимую копию.
+                using (Bitmap decoded = new Bitmap(ms)) return new Bitmap(decoded);
+            }
         }
     }
 }

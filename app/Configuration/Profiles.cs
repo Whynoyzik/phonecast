@@ -17,20 +17,21 @@ namespace PhoneCast
 
         static readonly string[] Keys = {
             "iphone.mode", "iphone.fps",
-            "android.size", "android.fps", "android.bitrate", "android.codec", "android.audiobuf"
+            "android.size", "android.fps", "android.bitrate", "android.bitrate.custom", "android.codec", "android.audiobuf"
         };
 
         // Значения в порядке Keys. Кодек Android везде H.264: H.265 и AV1 есть не на всех телефонах.
+        // android.bitrate.custom = 0 означает «использовать выбор из списка android.bitrate».
         static readonly string[][] Values = {
             // Обычный — значения по умолчанию
-            new[] { "0", "60", "0",    "60", "16", "h264", "40" },
+            new[] { "0", "60", "0",    "60", "16", "0", "h264", "40" },
             // Минимальная задержка — меньше данных в пути: H.264 для iPhone, Full HD и 8 Мбит/с для Android.
             // Запас звука оставлен 40 мс: 20 мс ниже значения scrcpy по умолчанию и даёт щелчки.
-            new[] { "1", "60", "1920", "60", "8",  "h264", "40" },
+            new[] { "1", "60", "1920", "60", "8",  "0", "h264", "40" },
             // Максимум качества — родное разрешение и высокий битрейт
-            new[] { "0", "60", "0",    "60", "32", "h264", "40" },
+            new[] { "0", "60", "0",    "60", "32", "0", "h264", "40" },
             // Слабый компьютер — меньше кадров и пикселей, больше запас звука
-            new[] { "1", "30", "1280", "30", "8",  "h264", "80" },
+            new[] { "1", "30", "1280", "30", "8",  "0", "h264", "80" },
         };
 
         public static readonly string[] Hints = {
@@ -70,13 +71,13 @@ namespace PhoneCast
         {
             Label l = new Label();
             l.Text = "Профиль";
-            l.SetBounds(14, top + 4, 70, 22);
+            l.SetBounds(Gutter, top + 4, 76, 22);
 
-            profileBox = new ComboBox();
+            profileBox = new ThemedComboBox();
             profileBox.DropDownStyle = ComboBoxStyle.DropDownList;
             profileBox.Items.AddRange(Profiles.Names);
             profileBox.Items.Add(Profiles.CustomName);
-            profileBox.SetBounds(88, top, 360, 26);
+            profileBox.SetBounds(Gutter + 84, top, CardWidth - 84, 28);
             profileTip = new ToolTip();
             profileBox.SelectedIndexChanged += delegate { ProfileChosen(); };
 

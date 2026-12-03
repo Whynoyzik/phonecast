@@ -760,7 +760,7 @@ namespace PhoneCast
         /// <summary>Запоминает телефон, с которого пошла картинка, — для подсказки «Телефон уже связан».</summary>
         void RememberDevice()
         {
-            // «Модель телефона» → «Модель телефона»
+            // Убираем повторяющийся префикс производителя в квадратных скобках.
             string name = androidDevice;
             if (name.StartsWith("[") && name.IndexOf("] ") > 0) name = name.Substring(name.IndexOf("] ") + 2);
             name = name.Replace("\r", "").Replace("\n", "").Replace("=", "").Trim();

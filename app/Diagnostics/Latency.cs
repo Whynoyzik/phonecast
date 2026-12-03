@@ -178,12 +178,29 @@ namespace PhoneCast
 <html lang=ru><head><meta charset=utf-8>
 <meta name=viewport content='width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no'>
 <title>PhoneCast: замер задержки</title>
-<style>html,body{margin:0;height:100%;background:#808080;overflow:hidden}canvas{display:block;width:100vw;height:100vh}</style>
+<style>html,body{margin:0;height:100%;background:#808080;overflow:hidden}canvas{position:absolute;display:block}</style>
 </head><body><canvas id=c></canvas><script>
 var c=document.getElementById('c'),g=c.getContext('2d'),off=null,samples=[],selftest=location.search.indexOf('selftest')>=0,lastSnap=0;
 var base=location.pathname.replace(/\/$/,'');
-function size(){var d=window.devicePixelRatio||1;c.width=Math.round(innerWidth*d);c.height=Math.round(innerHeight*d);}
-addEventListener('resize',size);size();
+var viewport=window.visualViewport;
+function size(){
+  var d=window.devicePixelRatio||1;
+  var w=viewport?viewport.width:innerWidth,h=viewport?viewport.height:innerHeight;
+  if(w<=0||h<=0)return;
+  // Keep the entire green frame inside the browser's visible area with room around it.
+  var margin=Math.min(24,Math.min(w,h)*.08);
+  var width=Math.min(w-2*margin,(h-2*margin)*1.5);
+  var height=Math.min(h-2*margin,width*1.35);
+  c.style.left=((viewport?viewport.pageLeft:0)+(w-width)/2)+'px';
+  c.style.top=((viewport?viewport.pageTop:0)+(h-height)/2)+'px';
+  c.style.width=width+'px';c.style.height=height+'px';
+  var pixelsWide=Math.max(1,Math.round(width*d)),pixelsHigh=Math.max(1,Math.round(height*d));
+  if(c.width!==pixelsWide)c.width=pixelsWide;
+  if(c.height!==pixelsHigh)c.height=pixelsHigh;
+}
+addEventListener('resize',size);
+if(viewport){viewport.addEventListener('resize',size);viewport.addEventListener('scroll',size);}
+size();
 function sync(){var t0=performance.now(),x=new XMLHttpRequest();x.open('GET',base+'/t?'+Math.random(),true);
 x.onload=function(){var t1=performance.now(),rtt=t1-t0,s=parseFloat(x.responseText);if(isNaN(s))return;
 samples.push({rtt:rtt,off:s+rtt/2-t1});if(samples.length>20)samples.shift();
@@ -628,7 +645,7 @@ requestAnimationFrame(draw);
             steps.Text = "1. Включите вывод экрана телефона (iPhone или Android).\n\n"
                 + "2. На телефоне наведите камеру на код справа и откройте страницу в браузере"
                 + (url != null ? " (адрес: " + url + ")" : "") + ".\n\n"
-                + "3. Оставьте страницу открытой и не трогайте экран: замер идёт сам.\n\n"
+                + "3. Оставьте страницу с зелёной рамкой открытой. Замер начнётся автоматически в любой ориентации.\n\n"
                 + Hint(ip)
                 + "Задержка — время от кадра на экране телефона до того же кадра на компьютере.";
 

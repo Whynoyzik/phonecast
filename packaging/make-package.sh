@@ -1,91 +1,14 @@
-#!/usr/bin/bash
-# Собирает переносимый архив PhoneCast: программа + UxPlay + GStreamer (+ scrcpy для Android).
-# Запуск:  MSYSTEM=UCRT64 C:/msys64/usr/bin/bash.exe -lc "cd ./PhoneCast && bash packaging/make-package.sh <версия> [full|ios]"
-#   full (по умолчанию) — iPhone и Android;  ios — только iPhone, без раздела Android и без scrcpy.
-# Результат: dist/PhoneCast/ и dist/PhoneCast-<версия>[-iOS].zip в корне проекта
+#!/usr/bin/env bash
+# Compatibility entry point for MSYS2. Prefer make-package.ps1 in PowerShell.
 set -euo pipefail
 
-VERSION="${1:-0.0.0}"
-VARIANT="${2:-full}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
-ROOT="$(cd "$HERE/.." && pwd)"
-OUT="$ROOT/dist/PhoneCast"
-UCRT=/ucrt64
-GST="$UCRT/lib/gstreamer-1.0"
-
-# Плагины GStreamer, которые нужны конвейерам UxPlay (видео H.264/HEVC, звук AAC/ALAC, вывод Direct3D и WASAPI).
-PLUGINS="app coreelements typefindfunctions playback videoparsersbad audioparsers pbtypes
- d3d11 d3d12 libav videoconvertscale audioconvert audioresample volume level autodetect
- wasapi2 wasapi directsound"
-
-rm -rf "$OUT"
-mkdir -p "$OUT/runtime/bin" "$OUT/runtime/lib/gstreamer-1.0" "$OUT/runtime/libexec/gstreamer-1.0" "$OUT/licenses"
-
-# ---------- iPhone: UxPlay и GStreamer ----------
-cp "$UCRT/bin/uxplay.exe" "$OUT/runtime/bin/"
-cp "$UCRT/libexec/gstreamer-1.0/gst-plugin-scanner.exe" "$OUT/runtime/libexec/gstreamer-1.0/"
-for p in $PLUGINS; do
-  f="$GST/libgst$p.dll"
-  if [ -f "$f" ]; then cp "$f" "$OUT/runtime/lib/gstreamer-1.0/"; else echo "нет плагина: $p" >&2; fi
-done
-
-# Все DLL из MSYS2, от которых зависят программа, сканер и плагины (системные DLL Windows не берём).
-deps() { ldd "$@" 2>/dev/null | awk '{print $3}' | grep -i '^/ucrt64/' | sort -u || true; }
-deps "$OUT/runtime/bin/uxplay.exe" "$OUT/runtime/libexec/gstreamer-1.0/gst-plugin-scanner.exe" \
-     "$OUT"/runtime/lib/gstreamer-1.0/*.dll | while read -r dll; do
-  cp -n "$dll" "$OUT/runtime/bin/"
-done
-# Сканер плагинов лежит в другой папке и ищет DLL рядом с собой.
-for dll in $(deps "$OUT/runtime/libexec/gstreamer-1.0/gst-plugin-scanner.exe"); do
-  cp -n "$dll" "$OUT/runtime/libexec/gstreamer-1.0/"
-done
-
-cp "$ROOT/uxplay/uxplayrc" "$OUT/"
-cp "$HERE/user-guide.txt" "$OUT/Инструкция.txt"
-cp "$ROOT/third_party/uxplay/LICENSE" "$OUT/licenses/UxPlay-GPL-3.0.txt"
-cp "$ROOT/uxplay/phonecast.patch" "$OUT/licenses/uxplay-phonecast.patch"
-cp "$HERE/licenses.txt" "$OUT/licenses/ЛИЦЕНЗИИ.txt"
-# Тексты лицензий библиотек из MSYS2, которые едут в runtime/bin (если пакет их поставил).
-copy_license() { [ -f "$1" ] && cp "$1" "$OUT/licenses/$2" || echo "нет текста лицензии: $1" >&2; }
-copy_license "$UCRT/share/licenses/glib2/COPYING"        "LGPL-2.1.txt"
-copy_license "$UCRT/share/licenses/openssl/LICENSE"      "OpenSSL-Apache-2.0.txt"
-copy_license "$UCRT/share/licenses/whisper.cpp/LICENSE"  "whisper.cpp-MIT.txt"
-
-# ---------- Android: scrcpy ----------
-SUFFIX=""
-if [ "$VARIANT" = "ios" ]; then
-  SUFFIX="-iOS"
-else
-  SCRCPY="$(ls -d "$ROOT"/third_party/scrcpy/scrcpy-win64-v* | sort -V | tail -1)"
-  mkdir -p "$OUT/runtime/scrcpy"
-  cp "$SCRCPY"/* "$OUT/runtime/scrcpy/"
-  rm -f "$OUT/runtime/scrcpy/open_a_terminal_here.bat" "$OUT/runtime/scrcpy/scrcpy-noconsole.vbs" "$OUT/runtime/scrcpy/scrcpy-console.bat"
-  basename "$SCRCPY" | sed 's/.*-v//' > "$OUT/runtime/scrcpy/version.txt"
-  cp "$SCRCPY/LICENSE.txt" "$OUT/licenses/scrcpy-Apache-2.0.txt"
-  copy_license "$UCRT/share/licenses/SDL3/LICENSE.txt" "SDL-zlib.txt"
-  echo "scrcpy: $(cat "$OUT/runtime/scrcpy/version.txt")"
+VERSION="${1:-}"
+VARIANT="${2:-full}"
+ARGS=(-Variant "$VARIANT")
+if [[ "$VERSION" == *-test ]]; then
+  VERSION="${VERSION%-test}"
+  ARGS+=(-Test)
 fi
-
-# ---------- сама программа (.NET 8 self-contained) ----------
-# Тестовая сборка (версия с «-test») получает замер задержки; в рабочей его кода нет вовсе.
-BUILD_ARGS="release"
-case "$VERSION" in *-test*) BUILD_ARGS="test" ;; esac
-if [ "$VARIANT" = "ios" ]; then
-  case "$BUILD_ARGS" in
-    release) BUILD_ARGS="ios" ;;
-    test)    BUILD_ARGS="ios-test" ;;
-  esac
-fi
-cmd /c "$(cygpath -w "$ROOT/build.cmd")" $BUILD_ARGS
-cp "$ROOT/build/PhoneCast.exe" "$OUT/PhoneCast.exe"
-copy_license "$ROOT/../.dotnet/LICENSE.txt"          "dotnet-MIT.txt"
-copy_license "$ROOT/../.dotnet/ThirdPartyNotices.txt" "dotnet-ThirdPartyNotices.txt"
-
-# ---------- архив ----------
-ZIP="$ROOT/dist/PhoneCast-$VERSION$SUFFIX.zip"
-rm -f "$ZIP"
-powershell.exe -NoProfile -Command "Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::CreateFromDirectory('$(cygpath -w "$OUT")', '$(cygpath -w "$ZIP")', [IO.Compression.CompressionLevel]::Optimal, \$true)"
-
-echo "папка:  $OUT ($(du -sh "$OUT" | cut -f1))"
-echo "архив:  $ZIP ($(du -h "$ZIP" | cut -f1))"
-sha256sum "$ZIP" | cut -d' ' -f1
+if [[ -n "$VERSION" ]]; then ARGS+=(-RequestedVersion "$VERSION"); fi
+exec pwsh.exe -NoProfile -File "$(cygpath -aw "$HERE/make-package.ps1")" "${ARGS[@]}"

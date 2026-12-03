@@ -51,13 +51,16 @@ namespace PhoneCast
         internal static string ResolveUxplayPath(string appDirectory)
         {
             string bundled = Path.Combine(appDirectory, "runtime", "bin", "uxplay.exe");
-            return File.Exists(bundled) ? bundled : DevUxplayPath;
+            if (File.Exists(bundled)) return bundled;
+            string local = Path.GetFullPath(Path.Combine(appDirectory, "..", "third_party", "uxplay", "build-phonecast", "uxplay.exe"));
+            return File.Exists(local) ? local : DevUxplayPath;
         }
 
         public MainForm()
         {
             UxplayPath = ResolveUxplayPath(dir);
-            runtimeDir = UxplayPath == DevUxplayPath ? null : Path.Combine(dir, "runtime");
+            string bundled = Path.Combine(dir, "runtime");
+            runtimeDir = UxplayPath == Path.Combine(bundled, "bin", "uxplay.exe") ? bundled : null;
 
             Text = AppInfo.Title;
             Font = new Font("Segoe UI", 9.5f);
@@ -68,7 +71,7 @@ namespace PhoneCast
             const int headerHeight = 88;
             const int profileTop = 106;
             const int iphoneTop = 150;
-            const int iphoneHeight = 184;
+            const int iphoneHeight = 208;
 #if IOS_ONLY
             int footerTop = iphoneTop + iphoneHeight + 16;
 #else
@@ -105,12 +108,13 @@ namespace PhoneCast
             detail.ForeColor = Theme.TextMuted;
             detail.AutoEllipsis = true;
             detail.SetBounds(CardInset, 52, CardContent, 48);
+            iphoneDecoderStatus = AddDecoderStatus(iphone, 100);
 
             // слева — главное действие, справа — вывод в OBS (так же устроен блок Android)
             btnRestart = new ThemedButton();
             btnRestart.Font = normal;
             btnRestart.Text = IphoneOnText;
-            btnRestart.SetBounds(CardInset, 102, CardButtonWidth, 36);
+            btnRestart.SetBounds(CardInset, 126, CardButtonWidth, 36);
             Theme.Primary(btnRestart);
             btnRestart.Click += delegate
             {
@@ -122,19 +126,19 @@ namespace PhoneCast
             btnObs = new ThemedButton();
             btnObs.Font = normal;
             btnObs.Text = "Добавить iPhone в OBS";
-            btnObs.SetBounds(CardRight, 102, CardButtonWidth, 36);
+            btnObs.SetBounds(CardRight, 126, CardButtonWidth, 36);
             btnObs.Click += delegate { AddToObsClicked(btnObs, false); };
 
             iphoneSummary = new Label();
             iphoneSummary.Font = normal;
             iphoneSummary.ForeColor = Theme.TextMuted;
-            iphoneSummary.SetBounds(CardInset, 145, CardContent - 132, 32);
+            iphoneSummary.SetBounds(CardInset, 169, CardContent - 132, 32);
             iphoneSummary.Text = Settings.IphoneSummary();
 
             btnIphoneSettings = new ThemedButton();
             btnIphoneSettings.Font = normal;
             btnIphoneSettings.Text = "Настройки";
-            btnIphoneSettings.SetBounds(CardWidth - CardInset - 120, 144, 120, 32);
+            btnIphoneSettings.SetBounds(CardWidth - CardInset - 120, 168, 120, 32);
             btnIphoneSettings.Click += delegate
             {
                 AppLog.Write("кнопка: Настройки iPhone");
@@ -376,6 +380,7 @@ namespace PhoneCast
             iphoneStreamStart = DateTime.MinValue;
             Process p = proc;
             proc = null;
+            ResetIphoneDecoder();
 #if TEST_BUILD
             ResetIphoneFps();
 #endif
@@ -439,6 +444,11 @@ namespace PhoneCast
             psi.WorkingDirectory = dir;
             // Базовые настройки (имя, порты, vsync) лежат в uxplayrc рядом с программой.
             psi.EnvironmentVariables["UXPLAYRC"] = Path.Combine(dir, "uxplayrc");
+            psi.EnvironmentVariables.Remove("PHONECAST_HEVC_DECODER");
+#if TEST_BUILD
+            if (Settings.Int("iphone.mode") != 1)
+                psi.EnvironmentVariables["PHONECAST_HEVC_DECODER"] = Settings.IphoneHevcDecoder();
+#endif
             // Видео показывать сразу, не отбрасывая опоздавшие кадры (иначе FPS проседает при неровной сети);
             // звук при этом остаётся выровненным по меткам времени. Требует uxplay с патчем PhoneCast.
             psi.EnvironmentVariables["PHONECAST_VIDEO_NOSYNC"] = "1";
@@ -454,6 +464,7 @@ namespace PhoneCast
                 psi.EnvironmentVariables["GST_REGISTRY_1_0"] = Path.Combine(data, "gst-registry.bin");
                 psi.EnvironmentVariables["PATH"] = Path.Combine(runtimeDir, "bin") + ";" + Environment.GetEnvironmentVariable("PATH");
             }
+            else psi.EnvironmentVariables["PATH"] = Path.GetDirectoryName(DevUxplayPath) + ";" + Environment.GetEnvironmentVariable("PATH");
 
             Process p = new Process();
             p.StartInfo = psi;
@@ -546,6 +557,7 @@ namespace PhoneCast
 
         void Parse(string line)
         {
+            if (ParseIphoneDecoder(line)) return;
 #if TEST_BUILD
             if (line.StartsWith("Remote:", StringComparison.OrdinalIgnoreCase))
             {
@@ -588,6 +600,7 @@ namespace PhoneCast
             else if ((m = ReDevice.Match(line)).Success)
             {
                 device = m.Groups[1].Value;
+                SetDecoderStatus(iphoneDecoderStatus, "определяется…");
                 SetStatus("Подключается " + device + "…", "", Theme.Text, "подключается телефон");
             }
             else if ((m = ReVideo.Match(line)).Success)
@@ -597,6 +610,7 @@ namespace PhoneCast
                 {
                     iphoneStreamStart = DateTime.Now;
                     iphoneVideoJumps = iphoneAudioJumps = 0;
+                    SetDecoderStatus(iphoneDecoderStatus, "не определено");
                 }
                 string codec = m.Groups[1].Value == "h265" ? "HEVC" : "H.264";
                 SetStatus("Идёт трансляция", (device.Length > 0 ? device + " · " : "") + m.Groups[2].Value + "×" + m.Groups[3].Value + " · " + codec
@@ -607,6 +621,7 @@ namespace PhoneCast
             {
                 LogIphoneSmoothness("сеанс окончен");
                 iphoneStreamStart = DateTime.MinValue;
+                SetDecoderStatus(iphoneDecoderStatus, null);
 #if TEST_BUILD
                 ResetIphoneFps();
 #endif

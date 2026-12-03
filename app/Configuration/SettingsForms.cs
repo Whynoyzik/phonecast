@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
 using System.Windows.Forms;
 
 namespace PhoneCast
@@ -13,10 +14,12 @@ namespace PhoneCast
         int y = 16;
         readonly List<Action> appliers = new List<Action>();
         readonly Dictionary<string, CheckBox> checks = new Dictionary<string, CheckBox>();
+        readonly Panel content = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
 
         public OptionsForm(string title)
         {
             Ui.Dialog(this, title);
+            Controls.Add(content);
         }
 
         public void AddHeader(string text)
@@ -26,69 +29,81 @@ namespace PhoneCast
             l.Font = new Font("Consolas", 11f, FontStyle.Bold);
             l.ForeColor = Theme.Text;
             l.SetBounds(Margin16, y + 4, FieldLeft + FieldWidth - Margin16, 24);
-            Controls.Add(l);
+            content.Controls.Add(l);
             y += 32;
         }
 
-        public void AddCombo(string label, string key, string[] names, string[] keyValues)
+        public ComboBox AddCombo(string label, string key, string[] names, string[] keyValues)
         {
-            Label l = new Label();
-            l.Text = label;
-            l.SetBounds(Margin16, y + 4, LabelWidth, 22);
-            ComboBox c = new ThemedComboBox();
-            c.DropDownStyle = ComboBoxStyle.DropDownList;
-            c.Items.AddRange(names);
-            c.SetBounds(FieldLeft, y, FieldWidth, 26);
+            ComboBox combo = AddDropdown(label, names);
             int index = Array.IndexOf(keyValues, Settings.Get(key));
             if (index < 0) index = Array.IndexOf(keyValues, Settings.Default(key));
-            c.SelectedIndex = index >= 0 ? index : 0;
-            Controls.Add(l);
-            Controls.Add(c);
-            appliers.Add(delegate { Settings.Set(key, keyValues[c.SelectedIndex]); });
+            combo.SelectedIndex = index >= 0 ? index : 0;
+            appliers.Add(delegate { Settings.Set(key, keyValues[combo.SelectedIndex]); });
+            return combo;
+        }
+
+        ComboBox AddDropdown(string label, string[] names)
+        {
+            Label caption = new Label { Text = label };
+            caption.SetBounds(Margin16, y + 4, LabelWidth, 22);
+            ComboBox combo = new ThemedComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+            combo.Items.AddRange(names);
+            combo.SetBounds(FieldLeft, y, FieldWidth, 26);
+            content.Controls.Add(caption);
+            content.Controls.Add(combo);
             y += 34;
+            return combo;
         }
 
-        /// <summary>
-        /// Приводит введённое число к допустимым значениям. Ноль остаётся нулём (он означает «как в списке»),
-        /// значения меньше одного шага — это почти наверняка опечатка (1–999 при шаге 1000 — это 1000),
-        /// остальное округляется до шага поля.
-        /// </summary>
-        static decimal Snap(decimal value, decimal min, decimal max, decimal step)
+        public void AddAndroidBitrate()
         {
-            if (value <= 0) return min;
-            if (step > 0 && value < step) value = step;
-            if (step > 0) value = Math.Round(value / step, MidpointRounding.AwayFromZero) * step;
-            if (value < min) value = min;
-            if (value > max) value = max;
-            return value;
-        }
+            string[] presets = Settings.AndroidBitratePresets;
+            int manualIndex = presets.Length;
+            string[] choices = new string[manualIndex + 1];
+            for (int i = 0; i < presets.Length; i++)
+                choices[i] = (int.Parse(presets[i], CultureInfo.InvariantCulture) * 1000) + " kbps";
+            choices[manualIndex] = "Вручную";
+            ComboBox combo = AddDropdown("Битрейт видео", choices);
+            string preset = Settings.AndroidPresetBitrate();
+            int manual = Settings.AndroidManualBitrate();
+            combo.SelectedIndex = manual > 0 ? manualIndex : Array.IndexOf(presets, preset);
 
-        public void AddNumber(string label, string key, int min, int max, int step, string units)
-        {
-            Label l = new Label();
-            l.Text = label;
-            l.SetBounds(Margin16, y + 4, LabelWidth, 22);
-            NumericUpDown n = new NumericUpDown();
-            n.Minimum = min;
-            n.Maximum = max;
-            n.Increment = step;
-            n.SetBounds(FieldLeft, y, 120, 26);
-            Label u = new Label();
-            u.Text = units;
-            u.SetBounds(FieldLeft + 128, y + 4, FieldWidth - 128, 22);
-            int v;
-            if (int.TryParse(Settings.Get(key), out v) && v >= min && v <= max) n.Value = Snap(v, min, max, step);
-            else n.Value = min;
-            // Поле принимает любой ручной ввод: при уходе из поля приводим число к шагу и границам.
-            n.Validated += delegate { n.Value = Snap(n.Value, n.Minimum, n.Maximum, n.Increment); };
-            Controls.Add(l);
-            Controls.Add(n);
-            Controls.Add(u);
+            Label label = new Label { Text = "Ручной битрейт" };
+            label.SetBounds(Margin16, y + 4, LabelWidth, 22);
+            NumericUpDown number = new NumericUpDown
+            {
+                AccessibleName = label.Text,
+                Minimum = Settings.AndroidMinBitrateKbps,
+                Maximum = Settings.AndroidMaxBitrateKbps,
+                Increment = 1000,
+                Value = manual > 0 ? manual : int.Parse(preset, CultureInfo.InvariantCulture) * 1000
+            };
+            number.SetBounds(FieldLeft, y, 120, 26);
+            Label range = new Label
+            {
+                Text = $"от {Settings.AndroidMinBitrateKbps} до {Settings.AndroidMaxBitrateKbps} kbps",
+                ForeColor = Theme.TextMuted
+            };
+            range.SetBounds(FieldLeft + 128, y + 4, FieldWidth - 128, 22);
+            content.Controls.AddRange(new Control[] { label, number, range });
+
+            void UpdateManualField()
+            {
+                bool enabled = combo.SelectedIndex == manualIndex;
+                number.Enabled = label.Enabled = range.Enabled = enabled;
+            }
+            combo.SelectedIndexChanged += delegate { UpdateManualField(); };
+            UpdateManualField();
             appliers.Add(delegate
             {
-                // Даже если поле не потеряло фокус (Enter сохраняет окно), значение приводим к шагу.
-                n.Value = Snap(n.Value, n.Minimum, n.Maximum, n.Increment);
-                Settings.Set(key, ((int)n.Value).ToString());
+                if (combo.SelectedIndex == manualIndex)
+                    Settings.Set("android.bitrate.custom", ((int)number.Value).ToString(CultureInfo.InvariantCulture));
+                else
+                {
+                    Settings.Set("android.bitrate", presets[combo.SelectedIndex]);
+                    Settings.Set("android.bitrate.custom", "0");
+                }
             });
             y += 34;
         }
@@ -99,7 +114,7 @@ namespace PhoneCast
             c.Text = text;
             c.Checked = Settings.On(key);
             c.SetBounds(Margin16 + 2, y, FieldLeft + FieldWidth - Margin16, 24);
-            Controls.Add(c);
+            content.Controls.Add(c);
             checks[key] = c;
             appliers.Add(delegate { Settings.Set(key, c.Checked ? "1" : "0"); });
             y += 28;
@@ -112,7 +127,7 @@ namespace PhoneCast
             l.Text = text;
             l.ForeColor = Theme.TextMuted;
             l.SetBounds(Margin16, y + 2, FieldLeft + FieldWidth - Margin16, height);
-            Controls.Add(l);
+            content.Controls.Add(l);
             y += height + 6;
         }
 
@@ -130,10 +145,10 @@ namespace PhoneCast
 
         public void Finish()
         {
-            y += 6;
+            Panel footer = new Panel { Dock = DockStyle.Bottom, Height = 50 };
             Button ok = new ThemedButton();
             ok.Text = "Сохранить";
-            ok.SetBounds(FieldLeft + FieldWidth - 228, y, 110, 30);
+            ok.SetBounds(FieldLeft + FieldWidth - 228, 6, 110, 30);
             Theme.Primary(ok);
             ok.Click += delegate
             {
@@ -143,16 +158,27 @@ namespace PhoneCast
             };
             Button cancel = new ThemedButton();
             cancel.Text = "Отмена";
-            cancel.SetBounds(FieldLeft + FieldWidth - 110, y, 110, 30);
+            cancel.SetBounds(FieldLeft + FieldWidth - 110, 6, 110, 30);
             cancel.DialogResult = DialogResult.Cancel;
             AcceptButton = ok;
             CancelButton = cancel;
-            Controls.Add(ok);
-            Controls.Add(cancel);
-            ClientSize = new Size(FieldLeft + FieldWidth + Margin16, y + 30 + 14);
+            footer.Controls.Add(ok);
+            footer.Controls.Add(cancel);
+            Controls.Add(footer);
+            ClientSize = new Size(FieldLeft + FieldWidth + Margin16, y + footer.Height);
             // Все строки созданы: раскрашиваем окно целиком, включая списки и флажки.
             Theme.Apply(this);
             AutoScaleDimensions = new SizeF(96F, 96F);
+        }
+
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            Rectangle work = Screen.FromControl(Owner ?? this).WorkingArea;
+            int height = work.Height - 24 * DeviceDpi / 96;
+            if (Height <= height) return;
+            Size = new Size(Math.Min(work.Width, Width + SystemInformation.VerticalScrollBarWidth), height);
+            CenterToParent();
         }
 
     }
@@ -164,9 +190,16 @@ namespace PhoneCast
             using (OptionsForm f = new OptionsForm("Настройки iPhone"))
             {
                 f.AddHeader("Картинка");
-                f.AddCombo("Качество", "iphone.mode",
-                    new[] { "Максимум (HEVC, родное разрешение)", "Совместимый (H.264, высота 1080)" },
+                ComboBox quality = f.AddCombo("Качество видео", "iphone.mode",
+                    new[] { "Максимум — HEVC, родное разрешение", "Совместимый — H.264, до 1080p" },
                     new[] { "0", "1" });
+#if TEST_BUILD
+                ComboBox decoder = f.AddCombo("Декодер HEVC", "iphone.hevc.decoder",
+                    new[] { "Авто (рекомендуется)", "Direct3D 12", "Direct3D 11", "Процессор" },
+                    new[] { "auto", "d3d12", "d3d11", "software" });
+                quality.SelectedIndexChanged += delegate { decoder.Enabled = quality.SelectedIndex == 0; };
+                decoder.Enabled = quality.SelectedIndex == 0;
+#endif
                 f.AddCombo("Частота кадров", "iphone.fps",
                     new[] { "60 кадров в секунду", "30 кадров в секунду (меньше нагрузка)", "120 кадров в секунду (iPhone с экраном 120 Гц)" },
                     new[] { "60", "30", "120" });
@@ -196,21 +229,24 @@ namespace PhoneCast
                 f.AddCombo("Частота кадров", "android.fps",
                     new[] { "30 кадров в секунду", "60 кадров в секунду", "90 кадров в секунду", "120 кадров в секунду" },
                     new[] { "30", "60", "90", "120" });
-                f.AddCombo("Битрейт видео", "android.bitrate",
-                    new[] { "4000 kbps (слабая сеть)", "8000 kbps", "16000 kbps (обычно)", "24000 kbps", "32000 kbps (максимум качества)" },
-                    new[] { "4", "8", "16", "24", "32" });
-                f.AddNumber("Свой битрейт", "android.bitrate.custom", 0, 50000, 1000, "kbps");
-                f.AddNote("0 — брать битрейт из списка выше; иначе 1000–50000 kbps с шагом 1000 (значения меньше 1000 округляются до 1000).", 46);
+                f.AddAndroidBitrate();
                 f.AddCombo("Кодек", "android.codec",
                     new[] { "H.264 (работает везде)", "H.265 (лучше качество при том же битрейте)", "AV1 (только новые телефоны)" },
                     new[] { "h264", "h265", "av1" });
                 f.AddNote("Выше 60 кадров и кодеки H.265/AV1 поддерживают не все телефоны: если вывод экрана не запускается, верните 60 кадров и H.264.", 54);
-                f.AddCombo("Декодер", "android.hwdec",
-                    new[] { "Видеокарта — автоматический выбор", "Процессор — FFmpeg, программный" },
+#if TEST_BUILD
+                f.AddCombo("Декодирование на ПК", "android.hwdec",
+                    new[] { "Авто (рекомендуется)", "Direct3D 11 (D3D11VA)", "Процессор" },
+                    new[] { "1", "d3d11va", "0" });
+                f.AddNote("Direct3D 11 принудительно включает видеокарту. Если вывод не запускается, "
+                    + "выберите «Авто» или «Процессор». Активный декодер виден в главном окне.", 55);
+#else
+                f.AddCombo("Декодирование на ПК", "android.hwdec",
+                    new[] { "Авто (рекомендуется)", "Процессор" },
                     new[] { "1", "0" });
-                f.AddNote("Декодер превращает сжатое видео с телефона в картинку. Видеокарта: scrcpy сам выбирает аппаратный режим "
-                    + "(обычно D3D11VA), почти не грузит процессор; если он не сработает, переходит на программный. Процессор: "
-                    + "работает везде, но нагрузка выше — выбирайте, если картинка чёрная или с полосами.", 92);
+                f.AddNote("Авто использует видеокарту, когда это возможно. Если появляются полосы, серый экран или вылеты, "
+                    + "попробуйте «Процессор». Активный декодер виден в главном окне.", 55);
+#endif
 
                 f.AddHeader("Звук");
                 f.AddCheck("Передавать звук телефона", "android.audio");

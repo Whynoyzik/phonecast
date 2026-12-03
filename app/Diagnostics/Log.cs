@@ -8,11 +8,11 @@ namespace PhoneCast
 {
     static class AppInfo
     {
-        public const string Version = "0.6.5";
+        public static string Version { get; } = typeof(AppInfo).Assembly.GetName().Version.ToString(3);
 #if TEST_BUILD
-        public const string Title = "PhoneCast " + Version + " (тестовая сборка)";
+        public static string Title { get; } = "PhoneCast " + Version + " (тестовая сборка)";
 #else
-        public const string Title = "PhoneCast " + Version;
+        public static string Title { get; } = "PhoneCast " + Version;
 #endif
     }
 

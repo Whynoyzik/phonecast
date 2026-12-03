@@ -19,6 +19,7 @@ namespace PhoneCast
             { "iphone.audio", "1" },
             { "iphone.fullscreen", "0" },
             { "iphone.autostart", "0" },
+            { "iphone.hevc.decoder", "auto" },  // выбор декодера HEVC в тестовой сборке
             // Android
             { "android.size", "0" },       // наибольшая сторона в пикселях, 0 — родное разрешение
             { "android.fps", "60" },
@@ -33,7 +34,7 @@ namespace PhoneCast
             { "android.touches", "0" },
             { "android.borderless", "0" },
             { "android.ontop", "0" },
-            { "android.hwdec", "1" },      // аппаратное декодирование на компьютере (0 — программное, запасной вариант)
+            { "android.hwdec", "1" },      // 1 — авто, 0 — процессор, d3d11va — ручной выбор в тестовой сборке
             // общее
             { "firewall.declined", "0" },  // отказ от разрешения в брандмауэре: "0" или пути программ, для которых отказались
             { "android.lastdevice", "" },  // телефон, с которого последний раз шёл вывод экрана (для подсказки)
@@ -116,14 +117,21 @@ namespace PhoneCast
             {
                 string key = Defaults[i, 0];
                 if (key == "firewall.declined" || key == "android.lastdevice") continue;
-                string value = key == "android.codec" ? Allowed(key, "h264", "h265", "av1")
-                    : Int(key).ToString(CultureInfo.InvariantCulture);
+                string value = key switch
+                {
+                    "android.codec" => Allowed(key, "h264", "h265", "av1"),
+                    "android.hwdec" => AndroidDecoderMode(),
+                    "iphone.hevc.decoder" => IphoneHevcDecoder(),
+                    _ => Int(key).ToString(CultureInfo.InvariantCulture)
+                };
                 sb.Append(key).Append('=').Append(value).Append(' ');
             }
             return sb.ToString().Trim();
         }
 
         // ---------- iPhone (UxPlay) ----------
+
+        public static string IphoneHevcDecoder() => Allowed("iphone.hevc.decoder", "auto", "d3d12", "d3d11", "software");
 
         public static string UxplayArgs()
         {
@@ -137,8 +145,7 @@ namespace PhoneCast
             }
             else
             {
-                // Декодер HEVC выбирает сам GStreamer (Direct3D 12): явный d3d11h265dec экономил память,
-                // но на живой трансляции давал рывки (замер 15.11.2026), поэтому выбора в настройках нет.
+                // В обычной сборке декодер HEVC выбирает GStreamer.
                 a.Append("-h265 -s 2532x2532@" + fps);
             }
             a.Append(" -fps " + fps);
@@ -162,17 +169,38 @@ namespace PhoneCast
 
         // ---------- Android (scrcpy) ----------
 
+        public static readonly string[] AndroidBitratePresets = { "4", "8", "16", "24", "32" };
+        public const int AndroidMinBitrateKbps = 1000;
+        public const int AndroidMaxBitrateKbps = 50000;
+
+        public static string AndroidPresetBitrate() => Allowed("android.bitrate", AndroidBitratePresets);
+
+        public static int AndroidManualBitrate()
+        {
+            int value = Int("android.bitrate.custom");
+            return value >= AndroidMinBitrateKbps && value <= AndroidMaxBitrateKbps ? value : 0;
+        }
+
+        public static string AndroidDecoderMode()
+        {
+#if TEST_BUILD
+            return Allowed("android.hwdec", "1", "0", "d3d11va");
+#else
+            return Allowed("android.hwdec", "1", "0");
+#endif
+        }
+
         public static string ScrcpyArgs(string serial, string windowTitle)
         {
             StringBuilder a = new StringBuilder();
             a.Append("--serial=" + serial + " --window-title=\"" + windowTitle + "\"");
             // Все значения берутся из разрешённых наборов: файл настроек не должен добавлять свои параметры.
             a.Append(" --max-fps=" + Allowed("android.fps", "30", "60", "90", "120"));
-            int customBitrate = Int("android.bitrate.custom");
-            if (customBitrate >= 1000 && customBitrate <= 50000)
+            int customBitrate = AndroidManualBitrate();
+            if (customBitrate > 0)
                 a.Append(" --video-bit-rate=" + customBitrate + "K");
             else
-                a.Append(" --video-bit-rate=" + Allowed("android.bitrate", "4", "8", "16", "24", "32") + "M");
+                a.Append(" --video-bit-rate=" + AndroidPresetBitrate() + "M");
             a.Append(" --video-codec=" + Allowed("android.codec", "h264", "h265", "av1"));
             string size = Allowed("android.size", "0", "1920", "1280");
             if (size != "0") a.Append(" --max-size=" + size);
@@ -193,7 +221,11 @@ namespace PhoneCast
                 if (On("android.touches")) a.Append(" --show-touches");
             }
             else a.Append(" --no-control");
-            if (!On("android.hwdec")) a.Append(" --hwdec=disabled");
+            switch (AndroidDecoderMode())
+            {
+                case "0": a.Append(" --hwdec=disabled"); break;
+                case "d3d11va": a.Append(" --hwdec=d3d11va"); break;
+            }
             if (On("android.borderless")) a.Append(" --window-borderless");
             if (On("android.ontop")) a.Append(" --always-on-top");
             return a.ToString();
@@ -202,14 +234,20 @@ namespace PhoneCast
         public static string AndroidSummary()
         {
             int size = int.Parse(Allowed("android.size", "0", "1920", "1280"));
-            int customBitrate = Int("android.bitrate.custom");
-            string bitrateText = (customBitrate >= 1000 && customBitrate <= 50000)
-                ? customBitrate + " kbps (свой)"
-                : (int.Parse(Allowed("android.bitrate", "4", "8", "16", "24", "32")) * 1000) + " kbps";
+            int customBitrate = AndroidManualBitrate();
+            string bitrateText = customBitrate > 0
+                ? customBitrate + " kbps (вручную)"
+                : (int.Parse(AndroidPresetBitrate()) * 1000) + " kbps";
+            string decoder = AndroidDecoderMode() switch
+            {
+                "0" => "процессор",
+                "d3d11va" => "Direct3D 11",
+                _ => "авто"
+            };
             return (size == 0 ? "родное разрешение" : "до " + size + " пикс.")
                 + " · " + AndroidFps() + " к/с · " + bitrateText + " · "
                 + Allowed("android.codec", "h264", "h265", "av1").ToUpperInvariant().Replace("H26", "H.26")
-                + " · декодер " + (On("android.hwdec") ? "видеокарта (автовыбор)" : "процессор")
+                + " · режим " + decoder
                 + " · звук " + (On("android.audio") ? "вкл" : "выкл");
         }
     }

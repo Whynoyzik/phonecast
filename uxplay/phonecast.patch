@@ -88,10 +88,81 @@ index c95b651..4520b7a 100644
      }
      case GST_MESSAGE_EOS:
 diff --git a/renderers/video_renderer.c b/renderers/video_renderer.c
-index b6c1f1c..75c3cab 100644
+index b6c1f1c..9cf82ec 100644
 --- a/renderers/video_renderer.c
 +++ b/renderers/video_renderer.c
-@@ -402,7 +402,9 @@ void video_renderer_init(logger_t *render_logger, const char *server_name, video
+@@ -124,6 +124,61 @@ static char h265[] = "h265";
+ static char hls[]  = "hls";
+ static char jpeg[] = "jpeg";
+ 
++static const char *phonecast_hevc_decoder(const char *fallback) {
++    const char *mode = getenv("PHONECAST_HEVC_DECODER");
++    const char *name = NULL;
++    if (g_strcmp0(mode, "d3d12") == 0) name = "d3d12h265dec";
++    if (g_strcmp0(mode, "d3d11") == 0) name = "d3d11h265dec";
++    if (g_strcmp0(mode, "software") == 0) name = "avdec_h265";
++    if (!name) return fallback;
++
++    GstElementFactory *factory = gst_element_factory_find(name);
++    if (!factory) {
++        logger_log(logger, LOGGER_INFO, "PHONECAST_DECODER_UNAVAILABLE backend=%s", mode);
++        return fallback;
++    }
++    gst_object_unref(factory);
++    return name;
++}
++
++static GstPadProbeReturn phonecast_decoder_frame(GstPad *pad, GstPadProbeInfo *info, gpointer data) {
++    (void) info;
++    GstElement *element = gst_pad_get_parent_element(pad);
++    if (!element) return GST_PAD_PROBE_REMOVE;
++    GstElementFactory *factory = gst_element_get_factory(element);
++    const char *backend = "unknown";
++    if (factory) {
++        const char *name = gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(factory));
++        if (g_str_has_prefix(name, "d3d12")) backend = "d3d12";
++        else if (g_str_has_prefix(name, "d3d11")) backend = "d3d11";
++        else if (g_str_has_prefix(name, "avdec_") || g_strcmp0(name, "openh264dec") == 0) backend = "software";
++        else if (gst_element_factory_list_is_type(factory, GST_ELEMENT_FACTORY_TYPE_HARDWARE)) backend = "hardware";
++    }
++    logger_log(logger, LOGGER_INFO, "PHONECAST_DECODER codec=%s backend=%s", (const char *) data, backend);
++    gst_object_unref(element);
++    return GST_PAD_PROBE_REMOVE;
++}
++
++static void phonecast_watch_decoder(GstElement *element, gpointer codec) {
++    GstElementFactory *factory = gst_element_get_factory(element);
++    if (!factory || !gst_element_factory_list_is_type(factory,
++            GST_ELEMENT_FACTORY_TYPE_DECODER | GST_ELEMENT_FACTORY_TYPE_MEDIA_VIDEO)) return;
++    GstPad *pad = gst_element_get_static_pad(element, "src");
++    if (!pad) return;
++    gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, phonecast_decoder_frame, codec, NULL);
++    gst_object_unref(pad);
++}
++
++static void phonecast_decoder_from_iterator(const GValue *value, gpointer codec) {
++    phonecast_watch_decoder(g_value_get_object(value), codec);
++}
++
++static void phonecast_decoder_added(GstBin *bin, GstBin *sub_bin, GstElement *element, gpointer codec) {
++    (void) bin;
++    (void) sub_bin;
++    phonecast_watch_decoder(element, codec);
++}
++
+ static void append_videoflip (GString *launch, const videoflip_t *flip, const videoflip_t *rot) {
+     /* videoflip image transform */
+     switch (*flip) {
+@@ -381,7 +436,7 @@ void video_renderer_init(logger_t *render_logger, const char *server_name, video
+                 g_string_append(launch, parser);
+                 g_string_append(launch, " ! ");
+                 if (!rtp) {
+-                    g_string_append(launch, decoder);
++                    g_string_append(launch, i == type_265 ? phonecast_hevc_decoder(decoder) : decoder);
+                 } else {
+                     g_string_append(launch, "rtph264pay ");
+                     g_string_append(launch, rtp_pipeline);
+@@ -402,7 +457,9 @@ void video_renderer_init(logger_t *render_logger, const char *server_name, video
                  g_string_append(launch, "_");
                  g_string_append(launch, renderer_type[i]->codec);
                  g_string_append(launch, videosink_options);
@@ -102,6 +173,21 @@ index b6c1f1c..75c3cab 100644
                      g_string_append(launch, " sync=true");
                      sync = true;
                  } else {
+@@ -437,6 +494,14 @@ void video_renderer_init(logger_t *render_logger, const char *server_name, video
+                 g_clear_error (&error);
+             }
+             g_assert (renderer_type[i]->pipeline);
++            if (!jpeg_pipeline && !rtp) {
++                GstBin *pipeline = GST_BIN(renderer_type[i]->pipeline);
++                gpointer codec = (gpointer) renderer_type[i]->codec;
++                GstIterator *elements = gst_bin_iterate_recurse(pipeline);
++                gst_iterator_foreach(elements, phonecast_decoder_from_iterator, codec);
++                gst_iterator_free(elements);
++                g_signal_connect(pipeline, "deep-element-added", G_CALLBACK(phonecast_decoder_added), codec);
++            }
+             GstClock *clock = gst_system_clock_obtain();
+             g_object_set(clock, "clock-type", GST_CLOCK_TYPE_REALTIME, NULL);
+             gst_pipeline_use_clock(GST_PIPELINE_CAST(renderer_type[i]->pipeline), clock);
 diff --git a/uxplay.cpp b/uxplay.cpp
 index 5ad4e39..2b70956 100644
 --- a/uxplay.cpp

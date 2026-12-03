@@ -266,7 +266,7 @@ namespace PhoneCast
 
     partial class MainForm
     {
-        const int AndroidSectionHeight = 228;
+        const int AndroidSectionHeight = 252;
 
         Label androidStatus;
         Button btnAndroidConnect, btnAndroidStart, btnAndroidObs, btnAndroidSettings;
@@ -300,31 +300,32 @@ namespace PhoneCast
             androidStatus.ForeColor = Theme.TextMuted;
             androidStatus.AutoEllipsis = true;
             androidStatus.SetBounds(CardInset, 25, CardContent, 54);
+            androidDecoderStatus = AddDecoderStatus(box, 79);
 
             // шаги слева направо: подключить (один раз) → вывести экран → добавить в OBS
             btnAndroidConnect = new ThemedButton();
             btnAndroidConnect.Font = normal;
             btnAndroidConnect.Text = "Подключить телефон";
-            btnAndroidConnect.SetBounds(CardInset, 80, CardButtonWidth, 36);
+            btnAndroidConnect.SetBounds(CardInset, 104, CardButtonWidth, 36);
             btnAndroidConnect.Click += delegate { ConnectAndroid(); };
 
             btnAndroidStart = new ThemedButton();
             btnAndroidStart.Font = normal;
             btnAndroidStart.Text = "Вывод экрана";
-            btnAndroidStart.SetBounds(CardRight, 80, CardButtonWidth, 36);
+            btnAndroidStart.SetBounds(CardRight, 104, CardButtonWidth, 36);
             Theme.Primary(btnAndroidStart);
             btnAndroidStart.Click += delegate { ToggleAndroid(); };
 
             btnAndroidObs = new ThemedButton();
             btnAndroidObs.Font = normal;
             btnAndroidObs.Text = "Добавить Android в OBS";
-            btnAndroidObs.SetBounds(CardRight, 122, CardButtonWidth, 32);
+            btnAndroidObs.SetBounds(CardRight, 146, CardButtonWidth, 32);
             btnAndroidObs.Click += delegate { AddToObsClicked(btnAndroidObs, true); };
 
             btnAndroidSettings = new ThemedButton();
             btnAndroidSettings.Font = normal;
             btnAndroidSettings.Text = "Настройки";
-            btnAndroidSettings.SetBounds(CardInset, 122, CardButtonWidth, 32);
+            btnAndroidSettings.SetBounds(CardInset, 146, CardButtonWidth, 32);
             btnAndroidSettings.Click += delegate
             {
                 AppLog.Write("кнопка: Настройки Android");
@@ -339,20 +340,20 @@ namespace PhoneCast
             androidSummary = new Label();
             androidSummary.Font = normal;
             androidSummary.ForeColor = Theme.TextMuted;
-            androidSummary.SetBounds(CardInset, 160, CardContent, 38);
+            androidSummary.SetBounds(CardInset, 184, CardContent, 38);
             androidSummary.Text = Settings.AndroidSummary();
 
             // второстепенное — ссылками, чтобы не спорило с основными кнопками
             btnScrcpyUpdate = new LinkLabel();
             btnScrcpyUpdate.Font = normal;
             btnScrcpyUpdate.Text = "Проверить обновление";
-            btnScrcpyUpdate.SetBounds(CardInset, 202, CardButtonWidth, 22);
+            btnScrcpyUpdate.SetBounds(CardInset, 226, CardButtonWidth, 22);
             btnScrcpyUpdate.LinkClicked += delegate { UpdateScrcpyClicked(); };
 
             LinkLabel miracast = new LinkLabel();
             miracast.Font = normal;
             miracast.Text = "Без настройки (Miracast)";
-            miracast.SetBounds(CardRight, 202, CardButtonWidth, 22);
+            miracast.SetBounds(CardRight, 226, CardButtonWidth, 22);
             miracast.LinkClicked += delegate { OpenMiracastReceiver(); };
 
             box.Controls.AddRange(new Control[] { androidStatus, btnAndroidConnect, btnAndroidStart, btnAndroidObs, btnAndroidSettings, androidSummary, btnScrcpyUpdate, miracast });
@@ -462,6 +463,8 @@ namespace PhoneCast
             preferredSerial = serial;
             androidDevice = "";
             lastScrcpyError = "";
+            ResetAndroidDecoder();
+            androidSoftwareRequested = Settings.AndroidDecoderMode() == "0";
             deviceLost = false;
             ResetFps();
             string args = Settings.ScrcpyArgs(serial, AndroidWindowTitle);
@@ -493,6 +496,7 @@ namespace PhoneCast
             catch (Exception ex)
             {
                 scrcpyProc = null;
+                ResetAndroidDecoder();
                 androidWanted = false;
                 RefreshAndroidIdle();
                 AppLog.Write("Android: не удалось запустить scrcpy: " + AppLog.ErrorCode(ex));
@@ -500,6 +504,7 @@ namespace PhoneCast
                 return;
             }
             KillOnExitJob.Add(p);
+            SetDecoderStatus(androidDecoderStatus, "определяется…");
             p.BeginOutputReadLine();
             p.BeginErrorReadLine();
             if (p.HasExited) OnScrcpyExited(p);
@@ -649,13 +654,6 @@ namespace PhoneCast
         {
             if (line == null || scrcpyProc != p || stopping || IsDisposed) return;
             if (TrackFps(p, line)) return;
-            // scrcpy 5.0.1 сообщает о декодере строками вида "INFO: Interop: d3d11va" или "INFO: Interop: software".
-            if (line.IndexOf("Interop: software", StringComparison.Ordinal) >= 0 && Settings.On("android.hwdec"))
-                AppLog.Write("Android: scrcpy выбрал программный декодер, хотя в настройках указана видеокарта. Возможно, драйвер не поддерживает аппаратное декодирование выбранного кодека.");
-            if (line.IndexOf("Interop: d3d11va", StringComparison.Ordinal) >= 0 && !Settings.On("android.hwdec"))
-                AppLog.Write("Android: scrcpy использует аппаратный декодер, несмотря на настройку \"процессор\" — scrcpy мог проигнорировать --hwdec=disabled.");
-            if (line.IndexOf("Hardware decoding unavailable", StringComparison.Ordinal) >= 0 && Settings.On("android.hwdec"))
-                AppLog.Write("Android: аппаратное декодирование недоступно — scrcpy перейдёт на программный декодер.");
             if (line.StartsWith("ERROR:", StringComparison.Ordinal))
                 AppLog.Write("scrcpy: ошибка процесса");
             else if (line.StartsWith("WARN:", StringComparison.Ordinal))
@@ -666,6 +664,7 @@ namespace PhoneCast
                 BeginInvoke((MethodInvoker)delegate
                 {
                     if (scrcpyProc != p) return;
+                    ParseAndroidDecoder(line);
                     Match m;
                     if (ReAudioDupFailed.IsMatch(line) && Settings.On("android.audiodup"))
                     {
@@ -708,6 +707,7 @@ namespace PhoneCast
                     if (scrcpyProc != p) return;
                     AppLog.Write("scrcpy завершился" + (deviceLost ? " (телефон пропал)" : "") + "; " + FpsSummary());
                     scrcpyProc = null;
+                    ResetAndroidDecoder();
                     // reconnectAttempt > 0 значит «мы ещё внутри переподключения»: счётчик обнуляется только
                     // когда пошла картинка. Без этого повторный запуск, упавший с обычной ошибкой (adb ещё
                     // числит пропавший телефон подключённым), обрывал бы попытки после первой же.
@@ -777,6 +777,7 @@ namespace PhoneCast
 #endif
             Process p = scrcpyProc;
             scrcpyProc = null;
+            ResetAndroidDecoder();
             if (p != null)
             {
                 try { if (!p.HasExited) { p.Kill(); p.WaitForExit(3000); } } catch { }

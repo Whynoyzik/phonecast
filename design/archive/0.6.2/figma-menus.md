@@ -99,14 +99,15 @@
 | ComboBox | 90 кадров в секунду |
 | ComboBox | 120 кадров в секунду |
 | Label | Битрейт видео |
-| ComboBox | 4000 kbps (слабая сеть) |
+| ComboBox | 4000 kbps |
 | ComboBox | 8000 kbps |
-| ComboBox | 16000 kbps (обычно) |
+| ComboBox | 16000 kbps |
 | ComboBox | 24000 kbps |
-| ComboBox | 32000 kbps (максимум качества) |
-| Label | Свой битрейт |
-| Number | 0 kbps |
-| Note | 0 = использовать выбор из списка; иначе 1000–50000 kbps, шаг 1000. |
+| ComboBox | 32000 kbps |
+| ComboBox | Вручную |
+| Label | Ручной битрейт |
+| Number | 16000 |
+| Label | от 1000 до 50000 kbps |
 | Label | Кодек |
 | ComboBox | H.264 (работает везде) |
 | ComboBox | H.265 (лучше качество при том же битрейте) |

@@ -6,7 +6,9 @@ PhoneCast показывает экран iPhone, iPad или Android на ко�
 
 **Требования.** Windows 10 или 11 x64. Для беспроводного подключения Android нужна версия Android 11 или новее. OBS Studio нужен, если вы хотите добавить трансляцию в сцену OBS.
 
-**Рабочая версия PhoneCast 0.6.5 для Windows x64** — [скачать здесь](https://github.com/Whynoyzik/phonecast/releases/download/v0.6.5/PhoneCast-0.6.5.zip).
+**Рабочая версия PhoneCast 0.6.10 для Windows x64** — [скачать здесь](https://github.com/Whynoyzik/phonecast/releases/download/v0.6.10/PhoneCast-0.6.10.zip).
+
+[Тестовая сборка 0.6.10](https://github.com/Whynoyzik/phonecast/releases/download/v0.6.10/PhoneCast-0.6.10-test.zip) включает счётчик FPS, замер задержки и ручной выбор декодера.
 
 Распакуйте ZIP целиком и запустите `PhoneCast.exe`. Архив включает среду .NET и компоненты трансляции. [Сборка из исходников](#сборка-из-исходников)
 
@@ -32,7 +34,7 @@ PhoneCast показывает экран iPhone, iPad или Android на ко�
 - **Частота кадров ниже выбранной.** На iPhone частоту определяет сам телефон. На Android доступные частоты и кодеки зависят от устройства.
 - **Windows предупреждает при запуске.** Исполняемый файл PhoneCast не подписан. Возможность запуска зависит от настроек безопасности Windows.
 
-Кнопка **«Записать лог»** сохраняет технический отчёт. В версии 0.6.5 он исключает IP-адреса, имена компьютеров и телефонов, серийные номера и локальные пути. Кнопки **«FPS»** и **«Замер задержки»** доступны в тестовых сборках.
+Кнопка **«Записать лог»** сохраняет технический отчёт. Начиная с 0.6.5, отчёт исключает IP-адреса, имена компьютеров и телефонов, серийные номера и локальные пути. Кнопки **«FPS»** и **«Замер задержки»** доступны в тестовых сборках.
 
 Если сообщаете об ошибке, укажите версию PhoneCast, версию Windows и шаги для воспроизведения. [GitHub Issues](https://github.com/Whynoyzik/phonecast/issues)
 
@@ -40,19 +42,29 @@ PhoneCast показывает экран iPhone, iPad или Android на ко�
 
 PhoneCast написан на C# 12 и WinForms. Для сборки интерфейса нужен [SDK .NET 8](https://dotnet.microsoft.com/download/dotnet/8.0) версии 8.0.404 или более новой версии линейки 8.0, совместимой с [`global.json`](global.json).
 
-Из корня клона в PowerShell:
+Из корня клона в PowerShell 7:
 
 ```powershell
 .\build.cmd release
 ```
 
-Исполняемый файл и необходимые библиотеки появятся в `build/`. Команда `.\build.cmd test` включает инструменты измерения FPS и задержки, а `.\build.cmd ios` собирает вариант для iPhone и iPad. Скрипт обновляет файлы сборки в `build/`, сохраняя `PhoneCast.ini` и журналы.
+Исполняемый файл и необходимые библиотеки появятся в `build/`. Команда `.\build.cmd test` включает инструменты измерения FPS и задержки. Режимы `ios` и `ios-test` собирают варианты для iPhone и iPad. Скрипт сохраняет `PhoneCast.ini`, журналы и другие файлы в `build/`.
 
 Для запуска трансляции в сборке из исходников подготовьте компоненты:
 
-- **iPhone и iPad.** Клонируйте [UxPlay](https://github.com/FDH2/UxPlay) в `third_party/uxplay`, переключитесь на коммит `05b0275` и примените [патч PhoneCast](uxplay/phonecast.patch) из корня проекта. Соберите UxPlay в [MSYS2 UCRT64](https://www.msys2.org/) средствами CMake и Ninja с установленными libplist, OpenSSL и GStreamer. Установите результат в `C:\msys64\ucrt64`, чтобы PhoneCast нашёл `bin\uxplay.exe`.
-- **Android.** Распакуйте сборку [scrcpy для Windows x64](https://github.com/Genymobile/scrcpy/releases) в `third_party/scrcpy/scrcpy-win64-vX.Y.Z`. В PhoneCast 0.6.5 использовался scrcpy 5.0.1.
-- **Переносимая сборка.** Компоненты лежат рядом с приложением в `runtime/`. Состав архива описан в [скрипте упаковки](packaging/make-package.sh) и [списке лицензий компонентов](packaging/licenses.txt).
+- **iPhone и iPad.** Клонируйте [UxPlay](https://github.com/FDH2/UxPlay) в `third_party/uxplay`, переключитесь на коммит `05b0275` и примените [патч PhoneCast](uxplay/phonecast.patch) из корня проекта командой `git -C third_party/uxplay apply ../../uxplay/phonecast.patch`. Установите CMake, Ninja, компиляторы GCC и G++, libplist, OpenSSL и GStreamer в [MSYS2 UCRT64](https://www.msys2.org/) и запустите `.\packaging\build-uxplay.ps1`. PhoneCast подхватит `third_party/uxplay/build-phonecast/uxplay.exe` при запуске из папки `build`. Скрипт упаковки вызывает эту сборку автоматически.
+- **Android.** Распакуйте сборку [scrcpy для Windows x64](https://github.com/Genymobile/scrcpy/releases/tag/v5.0.1) в `third_party/scrcpy/scrcpy-win64-v5.0.1`.
+
+### ZIP-архив
+
+Для упаковки из корня проекта используйте PowerShell 7. В MSYS2 UCRT64 должен быть доступен `bin/objdump.exe` из пакета binutils. Упаковщик помещает ZIP в `dist/`.
+
+```powershell
+.\packaging\make-package.ps1
+.\packaging\make-package.ps1 -FrameworkDependent
+```
+
+Первая команда включает среду .NET. Вторая создаёт архив с суффиксом `-light`, для которого на компьютере нужен [Microsoft .NET Desktop Runtime 8 x64](https://dotnet.microsoft.com/download/dotnet/8.0). Оба варианта включают одинаковые компоненты трансляции. Параметр `-Test` включает диагностические кнопки, а `-Variant ios` упаковывает вариант для iPhone и iPad.
 
 ## Структура репозитория
 
@@ -60,8 +72,8 @@ PhoneCast написан на C# 12 и WinForms. Для сборки интер�
 | --- | --- |
 | [`app/`](app/) | Интерфейс и интеграция с UxPlay, scrcpy и OBS |
 | [`uxplay/`](uxplay/) | Патч, настройки и консольный запуск UxPlay |
-| [`packaging/`](packaging/) | Упаковка, инструкция и лицензии компонентов |
-| [`design/`](design/) | Тексты и структура интерфейса |
+| [`packaging/`](packaging/) | Сборка приложения, упаковка ZIP, инструкция и лицензии |
+| [`design/`](design/) | Архив материалов для Figma и ссылки на актуальный интерфейс |
 
 ## Лицензии
 

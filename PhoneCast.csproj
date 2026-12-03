@@ -17,6 +17,7 @@
     <Product>PhoneCast</Product>
     <AssemblyTitle>PhoneCast</AssemblyTitle>
     <Company>PhoneCast</Company>
+    <PathMap Condition="'$(Configuration)' == 'Release'">$(MSBuildProjectDirectory)=/_/PhoneCast</PathMap>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(PhoneCastTestBuild)' == 'true'">

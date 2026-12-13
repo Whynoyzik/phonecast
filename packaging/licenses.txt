@@ -1,7 +1,7 @@
 Сторонние компоненты в составе PhoneCast
 =========================================
 
-В папке runtime находятся готовые сборки свободных программ. PhoneCast.exe запускает их
+В папках bin, lib, libexec и scrcpy находятся готовые сборки свободных программ. PhoneCast.exe запускает их
 как отдельный процесс.
 
 UxPlay 1.74 — AirPlay-приёмник
@@ -9,7 +9,7 @@ UxPlay 1.74 — AirPlay-приёмник
   Исходный код: https://github.com/FDH2/UxPlay
   Изменения, внесённые для PhoneCast: файл uxplay-phonecast.patch в этой папке.
 
-scrcpy и adb (папка runtime\scrcpy, только в сборке с поддержкой Android) — экран Android
+scrcpy и adb (папка scrcpy, только в сборке с поддержкой Android) — экран Android
   Лицензия: Apache License 2.0 (текст: scrcpy-Apache-2.0.txt).
   Официальная сборка без изменений: https://github.com/Genymobile/scrcpy
   В её составе: adb (Android Open Source Project, Apache 2.0), SDL (zlib), FFmpeg (LGPL), libusb (LGPL).

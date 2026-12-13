@@ -1,5 +1,4 @@
-// Раздел Android: трансляция экрана через scrcpy по Wi‑Fi.
-// На телефон ничего не устанавливается; один раз включается «Отладка по Wi‑Fi» и сканируется QR-код.
+// Раздел Android: трансляция экрана через scrcpy по USB или Wi‑Fi.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -12,6 +11,8 @@ using System.Windows.Forms;
 
 namespace PhoneCast
 {
+    enum AndroidTransport { Wifi, Usb }
+
     /// <summary>Поиск установленного scrcpy: скачанное обновление, папка рядом с программой, папка разработки.</summary>
     static class Scrcpy
     {
@@ -35,7 +36,7 @@ namespace PhoneCast
             Version = null;
             List<string> candidates = new List<string>();
             AddWithChildren(candidates, DataRoot);
-            AddWithChildren(candidates, Path.Combine(appDir, @"runtime\scrcpy"));
+            AddWithChildren(candidates, Path.Combine(appDir, "scrcpy"));
             AddWithChildren(candidates, Path.GetFullPath(Path.Combine(appDir, @"..\third_party\scrcpy")));
             foreach (string c in candidates)
             {
@@ -208,16 +209,36 @@ namespace PhoneCast
             return connected;
         }
 
-        /// <summary>Серийные номера устройств в состоянии «готово». Дубликаты одного телефона (mDNS «(2)») сворачиваем.</summary>
-        public static List<string> Devices()
+        // Та же классификация, которую scrcpy использует для --select-usb.
+        static AndroidTransport? DeviceTransport(string serial)
         {
+            if (serial.StartsWith("emulator-", StringComparison.Ordinal)) return null;
+            return serial.Contains(':') || serial.Contains("adb-tls-connect", StringComparison.Ordinal)
+                ? AndroidTransport.Wifi : AndroidTransport.Usb;
+        }
+
+        public static List<string> Devices() => ReadDevices(null, out _);
+
+        public static List<string> ReadDevices(AndroidTransport? transport, out bool unauthorized)
+        {
+            return ParseDevices(Run("devices", 8000), transport, out unauthorized);
+        }
+
+        /// <summary>Готовые устройства выбранного типа. Дубликаты mDNS сводятся к одной записи.</summary>
+        internal static List<string> ParseDevices(string output, AndroidTransport? transport, out bool unauthorized)
+        {
+            unauthorized = false;
             Dictionary<string, string> best = new Dictionary<string, string>();
-            foreach (string line in Run("devices", 8000).Replace("\r", "").Split('\n'))
+            foreach (string line in output.Replace("\r", "").Split('\n'))
             {
                 string[] parts = line.Split('\t');
-                if (parts.Length != 2 || parts[1].Trim() != "device") continue;
+                if (parts.Length != 2) continue;
                 string serial = parts[0].Trim();
-                string guid = GuidOf(serial);
+                if (serial.Length == 0 || (transport.HasValue && DeviceTransport(serial) != transport)) continue;
+                string state = parts[1].Trim();
+                if (state == "unauthorized") unauthorized = true;
+                if (state != "device") continue;
+                string guid = DeviceTransport(serial) == AndroidTransport.Wifi ? GuidOf(serial) : serial;
                 string existing;
                 if (!best.TryGetValue(guid, out existing)) best[guid] = serial;
                 // Предпочитаем запись без суффикса «(2)»: она и есть основное имя службы.
@@ -240,7 +261,7 @@ namespace PhoneCast
                 string ignored;
                 Connect(s.Address, out ignored);
             }
-            foreach (string d in Devices())
+            foreach (string d in ReadDevices(AndroidTransport.Wifi, out _))
             {
                 if (d.StartsWith(host + ":", StringComparison.Ordinal)) return d;
                 foreach (MdnsService s in services)
@@ -249,18 +270,33 @@ namespace PhoneCast
             return null;
         }
 
-        /// <summary>Подключается ко всем уже сопряжённым телефонам, которые видны в сети, и возвращает готовые устройства.</summary>
-        public static List<string> ConnectKnown()
+        /// <summary>В режиме Wi‑Fi при необходимости ищет в сети уже сопряжённые устройства.</summary>
+        public static List<string> ConnectKnown(AndroidTransport transport, out bool unauthorized)
         {
-            List<string> devices = Devices();
-            if (devices.Count > 0) return devices;
+            List<string> devices = ReadDevices(transport, out unauthorized);
+            if (transport == AndroidTransport.Usb || devices.Count > 0) return devices;
             foreach (MdnsService s in Services())
             {
                 if (s.IsPairing) continue;
                 string ignored;
                 Connect(s.Address, out ignored);
             }
-            return Devices();
+            return ReadDevices(transport, out unauthorized);
+        }
+
+        public static string MatchDevice(List<string> devices, string preferred)
+        {
+            if (preferred == null) return null;
+            if (devices.Contains(preferred)) return preferred;
+            if (DeviceTransport(preferred) != AndroidTransport.Wifi) return null;
+            return devices.Find(serial => GuidOf(serial) == GuidOf(preferred));
+        }
+
+        internal static string QuoteSerial(string serial)
+        {
+            // scrcpy разбирает командную строку Windows: сохраняем пробелы в mDNS-суффиксе «(2)».
+            string escaped = Regex.Replace(serial, @"(\\*)""", "$1$1\\\"");
+            return "\"" + Regex.Replace(escaped, @"\\+$", "$&$&") + "\"";
         }
     }
 
@@ -269,7 +305,7 @@ namespace PhoneCast
         const int AndroidSectionHeight = 252;
 
         Label androidStatus;
-        Button btnAndroidConnect, btnAndroidStart, btnAndroidObs, btnAndroidSettings;
+        Button btnAndroidConnect, btnAndroidStart, btnAndroidSettings;
         Label androidSummary;
         LinkLabel btnScrcpyUpdate;
         Process scrcpyProc;
@@ -285,85 +321,46 @@ namespace PhoneCast
         string preferredSerial;   // телефон, выбранный при сопряжении или использованный в прошлый раз
         bool androidWanted;       // пользователь включил вывод экрана и не выключал его
         int reconnectAttempt;
-        const int ReconnectAttempts = 5;
+        const int ReconnectAttempts = 3;
+
+        static AndroidTransport SelectedAndroidTransport => Settings.On("android.transport") ? AndroidTransport.Usb : AndroidTransport.Wifi;
+        static string TransportName(AndroidTransport transport) => transport == AndroidTransport.Usb ? "USB" : "Wi‑Fi";
 
         void BuildAndroidSection(int top)
         {
-            GroupBox box = new ThemedGroupBox();
-            box.Text = "Android";
-            box.Font = new Font("Consolas", 11f, FontStyle.Bold);
-            box.SetBounds(Gutter, top, CardWidth, AndroidSectionHeight);
-            Font normal = Font;
+            Panel connection = Card(androidPage, 0, top, 566, 212);
+            Caption(connection, "Подключение Android", 22, 14, 522, 35, 15, true);
+            androidStatus = Caption(connection, "", 22, 51, 522, 62, 10.5f);
+            androidDecoderStatus = Caption(connection, "", 22, 113, 522, 24, 10);
+            btnAndroidConnect = ActionButton(connection, "Новое подключение", 22, 148, 252, 44, ConnectAndroid);
+            btnAndroidStart = ActionButton(connection, "Запустить трансляцию", 292, 148, 252, 44, ToggleAndroid, true);
 
-            androidStatus = new Label();
-            androidStatus.Font = normal;
-            androidStatus.ForeColor = Theme.TextMuted;
-            androidStatus.AutoEllipsis = true;
-            androidStatus.SetBounds(CardInset, 25, CardContent, 54);
-            androidDecoderStatus = AddDecoderStatus(box, 79);
-
-            // шаги слева направо: подключить (один раз) → вывести экран → добавить в OBS
-            btnAndroidConnect = new ThemedButton();
-            btnAndroidConnect.Font = normal;
-            btnAndroidConnect.Text = "Подключить телефон";
-            btnAndroidConnect.SetBounds(CardInset, 104, CardButtonWidth, 36);
-            btnAndroidConnect.Click += delegate { ConnectAndroid(); };
-
-            btnAndroidStart = new ThemedButton();
-            btnAndroidStart.Font = normal;
-            btnAndroidStart.Text = "Вывод экрана";
-            btnAndroidStart.SetBounds(CardRight, 104, CardButtonWidth, 36);
-            Theme.Primary(btnAndroidStart);
-            btnAndroidStart.Click += delegate { ToggleAndroid(); };
-
-            btnAndroidObs = new ThemedButton();
-            btnAndroidObs.Font = normal;
-            btnAndroidObs.Text = "Добавить Android в OBS";
-            btnAndroidObs.SetBounds(CardRight, 146, CardButtonWidth, 32);
-            btnAndroidObs.Click += delegate { AddToObsClicked(btnAndroidObs, true); };
-
-            btnAndroidSettings = new ThemedButton();
-            btnAndroidSettings.Font = normal;
-            btnAndroidSettings.Text = "Настройки";
-            btnAndroidSettings.SetBounds(CardInset, 146, CardButtonWidth, 32);
-            btnAndroidSettings.Click += delegate
+            Panel details = Card(androidPage, 0, top + 228, 566, 182);
+            Caption(details, "Видео и звук", 22, 11, 522, 30, 14, true);
+            androidSummary = Caption(details, Settings.AndroidSummary(), 22, 43, 522, 42, 10.5f);
+            btnAndroidSettings = ActionButton(details, "Настройки Android", 22, 91, 522, 40, () =>
             {
-                AppLog.Write("кнопка: Настройки Android");
                 if (!SettingsDialogs.ShowAndroid(this)) return;
-                AppLog.Write("настройки: " + Settings.Dump());
                 androidSummary.Text = Settings.AndroidSummary();
                 RefreshProfile();
-                // Настройки действуют с запуска вывода: если он идёт, перезапускаем его.
-                if (scrcpyProc != null) { StopAndroid(); EnsureFirewall(); StartAndroid(); }
-            };
+                if (scrcpyProc != null && NoticeDialog.Show(this,
+                    "Настройки сохранены. Перезапустить трансляцию сейчас? Если отложить, изменения вступят в силу при следующем запуске.",
+                    "Настройки Android", MessageBoxButtons.YesNo) == DialogResult.Yes) RestartAndroid();
+            });
 
-            androidSummary = new Label();
-            androidSummary.Font = normal;
-            androidSummary.ForeColor = Theme.TextMuted;
-            androidSummary.SetBounds(CardInset, 184, CardContent, 38);
-            androidSummary.Text = Settings.AndroidSummary();
+            LinkLabel Link(int left, string text, Action click)
+            {
+                var link = new GlassLink { Text = text, Font = Font, BackColor = Surface, LinkColor = Theme.Accent,
+                    ActiveLinkColor = Theme.Text, VisitedLinkColor = Theme.Accent, TextAlign = ContentAlignment.MiddleCenter };
+                link.SetBounds(left, 138, 252, 30);
+                link.LinkClicked += delegate { click(); };
+                details.Controls.Add(link);
+                return link;
+            }
+            btnScrcpyUpdate = Link(22, "Проверить обновления", () => UpdateScrcpyClicked());
+            Link(292, "Открыть Miracast", () => OpenMiracastReceiver());
 
-            // второстепенное — ссылками, чтобы не спорило с основными кнопками
-            btnScrcpyUpdate = new LinkLabel();
-            btnScrcpyUpdate.Font = normal;
-            btnScrcpyUpdate.Text = "Проверить обновление";
-            btnScrcpyUpdate.SetBounds(CardInset, 226, CardButtonWidth, 22);
-            btnScrcpyUpdate.LinkClicked += delegate { UpdateScrcpyClicked(); };
-
-            LinkLabel miracast = new LinkLabel();
-            miracast.Font = normal;
-            miracast.Text = "Без настройки (Miracast)";
-            miracast.SetBounds(CardRight, 226, CardButtonWidth, 22);
-            miracast.LinkClicked += delegate { OpenMiracastReceiver(); };
-
-            box.Controls.AddRange(new Control[] { androidStatus, btnAndroidConnect, btnAndroidStart, btnAndroidObs, btnAndroidSettings, androidSummary, btnScrcpyUpdate, miracast });
-            Controls.Add(box);
-
-            // При закрытии StopAndroidOnClose запускает adb kill-server, как только видит Scrcpy.Dir.
-            // Если в этом сеансе adb не запускался, забываем папку: общий сервер Android Studio останется работать.
-            // Обработчик добавлен раньше общего обработчика из конструктора, поэтому срабатывает первым.
-            FormClosing += delegate { if (!Adb.adbUsed) Scrcpy.Dir = null; };
-
+            // A cancelled close (minimize to tray) must preserve the located scrcpy path.
             RefreshAndroidIdle();
         }
 
@@ -376,8 +373,9 @@ namespace PhoneCast
         {
             if (log) AppLog.Write("Android: " + text);
             if (androidStatus == null) return;
+            btnAndroidConnect.Enabled = Scrcpy.Dir != null && !androidWanted && scrcpyProc == null;
             androidStatus.Text = text;
-            androidStatus.ForeColor = color;
+            androidStatus.ForeColor = color; MarkSessions();
         }
 
         /// <summary>Состояние, когда трансляция не идёт.</summary>
@@ -394,66 +392,112 @@ namespace PhoneCast
             }
             btnAndroidConnect.Enabled = true;
             btnAndroidStart.Enabled = true;
-            btnAndroidStart.Text = "Вывод экрана";
+            btnAndroidStart.Text = "Запустить трансляцию";
             string known = Settings.Get("android.lastdevice");
-            if (known.Length > 0)
-                SetAndroidStatus("Телефон уже связан: " + known + ".\nНажмите «Вывод экрана» — QR-код сканировать не нужно.", Theme.Success, false);
+            if (SelectedAndroidTransport == AndroidTransport.Usb)
+                SetAndroidStatus("Подключите телефон кабелем. Для первой настройки нажмите «Новое подключение».", Theme.TextMuted, false);
+            else if (known.Length > 0)
+                SetAndroidStatus("Последнее подключение: " + known + ".\nНажмите «Запустить трансляцию» — QR-код сканировать не нужно.", Theme.Success, false);
             else
-                SetAndroidStatus("Первый раз: «Подключить телефон». Дальше — сразу «Вывод экрана».", Theme.TextMuted, false);
+                SetAndroidStatus("Для настройки по QR-коду нажмите «Новое подключение». Если телефон уже связан, запустите трансляцию.", Theme.TextMuted, false);
             btnScrcpyUpdate.Text = UpdateButtonText();
         }
 
         void ConnectAndroid()
         {
-            AppLog.Write("кнопка: Подключить телефон");
+            AppLog.Write("кнопка: Новое подключение");
             if (Scrcpy.Dir == null) return;
-            EnsureFirewall();
-            using (ConnectForm f = new ConnectForm())
+            AndroidTransport transport = SelectedAndroidTransport;
+            string serial;
+            if (transport == AndroidTransport.Usb)
             {
+                using UsbConnectForm f = new UsbConnectForm();
                 if (f.ShowDialog(this) != DialogResult.OK) return;
-                if (f.Serial != null) preferredSerial = f.Serial;
-                // Если вывод уже идёт или идёт переподключение — начинаем заново с выбранным телефоном.
-                if (scrcpyProc != null || androidWanted) { androidWanted = false; StopAndroid(); }
-                StartAndroid();
+                serial = f.Serial;
             }
+            else
+            {
+                EnsureFirewall();
+                using ConnectForm f = new ConnectForm();
+                if (f.ShowDialog(this) != DialogResult.OK) return;
+                serial = f.Serial;
+            }
+            // Если вывод уже идёт или идёт переподключение — начинаем заново с выбранным телефоном.
+            if (scrcpyProc != null || androidWanted) { androidWanted = false; StopAndroid(); }
+            Settings.Set("android.transport", transport == AndroidTransport.Usb ? "1" : "0");
+            Settings.Save();
+            preferredSerial = serial;
+            StartAndroid(serial);
         }
 
         void ToggleAndroid()
         {
             AppLog.Write("кнопка: " + btnAndroidStart.Text);
             if (scrcpyProc != null || androidWanted) { androidWanted = false; StopAndroid(); }
-            else { EnsureFirewall(); StartAndroid(); }
+            else
+            {
+                if (SelectedAndroidTransport == AndroidTransport.Wifi) EnsureFirewall();
+                StartAndroid();
+            }
         }
 
-        async void StartAndroid()
+        void RestartAndroid()
+        {
+            if (scrcpyProc == null) return;
+            string serial = preferredSerial;
+            StopAndroid();
+            StartAndroid(serial);
+        }
+
+        async void StartAndroid(string requiredSerial = null)
         {
             if (Scrcpy.Dir == null || scrcpyProc != null) return;
             int session = ++androidSession;
+            AndroidTransport transport = SelectedAndroidTransport;
             androidWanted = true;
             reconnectAttempt = 0;
             btnAndroidStart.Enabled = false;
-            SetAndroidStatus("Ищу телефон в сети…", Theme.Text);
+            SetAndroidStatus("Ищу телефон по " + TransportName(transport) + "…", Theme.Text);
             List<string> devices;
-            try { devices = await Task.Run(() => Adb.ConnectKnown()); }
+            bool unauthorized = false;
+            try { devices = await Task.Run(() => Adb.ConnectKnown(transport, out unauthorized)); }
             catch (Exception ex) { devices = new List<string>(); lastScrcpyError = ex.Message; AppLog.Write("поиск телефона: ошибка " + AppLog.ErrorCode(ex)); }
             AppLog.Write("найдено устройств Android: " + devices.Count);
-            if (IsDisposed) return;
+            if (IsDisposed || session != androidSession) return;   // за время поиска вывод остановили или запустили заново
             btnAndroidStart.Enabled = true;
-            if (session != androidSession) return;   // за время поиска вывод остановили или запустили заново
             if (devices.Count == 0)
             {
                 androidWanted = false;
-                SetAndroidStatus("Телефон не найден. Проверьте, что на нём включена «Отладка по Wi‑Fi»\nи он в той же сети, или нажмите «Подключить телефон».", Theme.Warning);
+                string message = transport == AndroidTransport.Usb
+                    ? (unauthorized ? UsbConnectForm.AuthorizationHint : UsbConnectForm.CableHint)
+                    : "Телефон не найден. Проверьте, что на нём включена «Отладка по Wi‑Fi»\nи он в той же сети, или нажмите «Новое подключение».";
+                SetAndroidStatus(message, Theme.Warning);
                 return;
             }
-            RunScrcpy(PickDevice(devices));
-        }
-
-        /// <summary>Из нескольких устройств берём выбранное при сопряжении или использованное в прошлый раз.</summary>
-        string PickDevice(List<string> devices)
-        {
-            if (preferredSerial != null && devices.Contains(preferredSerial)) return preferredSerial;
-            return devices[0];
+            string selected;
+            if (requiredSerial != null)
+            {
+                selected = Adb.MatchDevice(devices, requiredSerial);
+                if (selected == null)
+                {
+                    androidWanted = false;
+                    SetAndroidStatus("Выбранный телефон больше не доступен по " + TransportName(transport) + ". Проверьте подключение.", Theme.Warning);
+                    return;
+                }
+            }
+            else if (devices.Count == 1) selected = devices[0];
+            else
+            {
+                selected = AndroidPicker.SelectPhone(this, devices, transport);
+                if (IsDisposed || session != androidSession) return;
+                if (selected == null)
+                {
+                    androidWanted = false;
+                    RefreshAndroidIdle();
+                    return;
+                }
+            }
+            RunScrcpy(selected);
         }
 
         void RunScrcpy(string serial)
@@ -461,14 +505,16 @@ namespace PhoneCast
             if (scrcpyProc != null) return;   // вывод уже идёт — второй экземпляр не нужен
             scrcpyExited = 0;
             preferredSerial = serial;
+            SwitchProfileContext(SelectedAndroidTransport == AndroidTransport.Usb ? "androidusb" : "androidwifi", serial);
+            androidSummary.Text = Settings.AndroidSummary();
             androidDevice = "";
             lastScrcpyError = "";
             ResetAndroidDecoder();
             androidSoftwareRequested = Settings.AndroidDecoderMode() == "0";
             deviceLost = false;
             ResetFps();
-            string args = Settings.ScrcpyArgs(serial, AndroidWindowTitle);
-            AppLog.Write("scrcpy: запуск, " + Settings.AndroidSummary());
+            string args = Settings.ScrcpyArgs(Adb.QuoteSerial(serial), AndroidWindowTitle);
+            AppLog.Write("scrcpy: запуск по " + TransportName(SelectedAndroidTransport) + ", " + Settings.AndroidSummary());
             ProcessStartInfo psi = Proc.Captured(Path.Combine(Scrcpy.Dir, "scrcpy.exe"), args);
             psi.WorkingDirectory = Scrcpy.Dir;
             psi.EnvironmentVariables["ADB"] = Path.Combine(Scrcpy.Dir, "adb.exe");
@@ -511,8 +557,8 @@ namespace PhoneCast
 #if TEST_BUILD
             RefreshFpsWindow();
 #endif
-            btnAndroidStart.Text = "Остановить вывод";
-            SetAndroidStatus("Запускаю трансляцию с " + serial + "…", Theme.Text, false);
+            btnAndroidStart.Text = "Остановить";
+            SetAndroidStatus("Запускаю трансляцию по " + TransportName(SelectedAndroidTransport) + "…", Theme.Text, false);
         }
 
         // Часть телефонов (замечено на Xiaomi с Android 13) не даёт захватить звук так, чтобы он остался и на телефоне:
@@ -558,6 +604,13 @@ namespace PhoneCast
         void RefreshFpsWindow()
         {
             if (fpsWindow == null || fpsWindow.IsDisposed) return;
+#if IOS_USB_DEV
+            if (usbSession != null && usbSession.Streaming && !isAndroid && isUsb)
+            {
+                usbFps.Render(fpsWindow);
+                return;
+            }
+#endif
             if (scrcpyProc != null)
             {
                 lock (fpsGate)
@@ -577,7 +630,7 @@ namespace PhoneCast
                 else
                     fpsWindow.UpdateStats("iPhone", target);
             }
-            else fpsWindow.UpdateStats("—", 0);
+            else if(usbSession!=null && usbSession.Streaming)usbFps.Render(fpsWindow);else fpsWindow.UpdateStats("-", 0);
         }
 
         void CloseFpsWindow()
@@ -670,11 +723,12 @@ namespace PhoneCast
                     {
                         Settings.Set("android.audiodup", "0");
                         Settings.Save();
-                        AppLog.Write("Android: телефон не разрешил оставить звук на нём — настройка выключена, перезапускаю вывод");
+                        AppLog.Write("Android: дублирование звука недоступно, настройка отключена");
                         if (androidSummary != null) androidSummary.Text = Settings.AndroidSummary();
-                        StopAndroid();
-                        StartAndroid();
-                        SetAndroidStatus("Этот телефон не умеет оставлять звук и на себе — звук теперь идёт только на компьютер. Перезапускаю вывод…", Theme.Text);
+                        if (NoticeDialog.Show(this,
+                            "Телефон не поддерживает одновременный звук на телефоне и ПК. Перезапустить показ со звуком только на ПК?",
+                            "Звук Android", MessageBoxButtons.YesNo) == DialogResult.Yes && scrcpyProc == p)
+                            RestartAndroid();
                         return;
                     }
                     if ((m = ReScrcpyDevice.Match(line)).Success) androidDevice = m.Groups[1].Value.Trim();
@@ -682,11 +736,10 @@ namespace PhoneCast
                     {
                         lastScrcpyError = "";
                         reconnectAttempt = 0;
-                        RememberDevice();
+                        if (SelectedAndroidTransport == AndroidTransport.Wifi) RememberDevice();
                         string size = m.Groups[1].Value + "×" + m.Groups[2].Value;
                         AppLog.Write("Android: идёт трансляция · " + size);
-                        SetAndroidStatus("Идёт трансляция" + (androidDevice.Length > 0 ? ": " + androidDevice : "")
-                            + "\n" + size + " · окно не сворачивайте, OBS перестанет его видеть.", Theme.Success, false);
+                        SetAndroidStatus("Идёт трансляция" + (androidDevice.Length > 0 ? " · " + androidDevice : ""), Theme.Success, false);
                     }
                     else if (line.StartsWith("ERROR:")) lastScrcpyError = line.Substring(6).Trim();
                     else if (line.IndexOf("Device disconnected", StringComparison.Ordinal) >= 0) deviceLost = true;
@@ -721,11 +774,11 @@ namespace PhoneCast
                     }
                     androidWanted = false;
 #if TEST_BUILD
-                    CloseFpsWindow();
+                    RefreshFpsWindow();
 #endif
                     RefreshAndroidIdle();
                     if (deviceLost || reconnectAttempt > 0)
-                        SetAndroidStatus("Связь с телефоном потеряна. Проверьте Wi‑Fi и «Отладку по Wi‑Fi» на телефоне\nи нажмите «Вывод экрана».", Theme.Error);
+                        SetAndroidStatus(AndroidReconnectHint(), Theme.Error);
                     else if (lastScrcpyError.Length > 0)
                         SetAndroidStatus("Вывод экрана прервался: " + lastScrcpyError, Theme.Error, false);
                 });
@@ -737,25 +790,32 @@ namespace PhoneCast
         async void Reconnect()
         {
             int session = androidSession;
+            AndroidTransport transport = SelectedAndroidTransport;
+            string originalSerial = preferredSerial;
             while (androidWanted && session == androidSession && scrcpyProc == null && reconnectAttempt < ReconnectAttempts && !IsDisposed)
             {
                 reconnectAttempt++;
-                btnAndroidStart.Text = "Остановить вывод";
+                btnAndroidStart.Text = "Остановить";
                 SetAndroidStatus("Связь с телефоном потеряна. Переподключаюсь, попытка " + reconnectAttempt + " из " + ReconnectAttempts + "…", Theme.Warning);
                 await Task.Delay(3000);
                 if (!androidWanted || session != androidSession || IsDisposed || scrcpyProc != null) return;
                 List<string> devices;
-                try { devices = await Task.Run(() => Adb.ConnectKnown()); }
+                try { devices = await Task.Run(() => Adb.ConnectKnown(transport, out _)); }
                 catch (Exception ex) { devices = new List<string>(); AppLog.Write("переподключение: ошибка " + AppLog.ErrorCode(ex)); }
                 if (!androidWanted || session != androidSession || IsDisposed || scrcpyProc != null) return;
                 AppLog.Write("переподключение: найдено устройств " + devices.Count);
-                if (devices.Count > 0) { RunScrcpy(PickDevice(devices)); return; }
+                string selected = Adb.MatchDevice(devices, originalSerial);
+                if (selected != null) { RunScrcpy(selected); return; }
             }
             if (IsDisposed || session != androidSession || scrcpyProc != null || !androidWanted) return;
             androidWanted = false;
             RefreshAndroidIdle();
-            SetAndroidStatus("Связь с телефоном потеряна, переподключиться не удалось.\nПроверьте Wi‑Fi и «Отладку по Wi‑Fi» на телефоне и нажмите «Вывод экрана».", Theme.Error);
+            SetAndroidStatus(AndroidReconnectHint(), Theme.Error);
         }
+
+        static string AndroidReconnectHint() => SelectedAndroidTransport == AndroidTransport.Usb
+            ? "Связь по USB потеряна. Проверьте кабель и USB-отладку, затем нажмите «Запустить трансляцию»."
+            : "Связь по Wi‑Fi потеряна. Проверьте сеть и «Отладку по Wi‑Fi», затем нажмите «Запустить трансляцию».";
 
         /// <summary>Запоминает телефон, с которого пошла картинка, — для подсказки «Телефон уже связан».</summary>
         void RememberDevice()
@@ -773,7 +833,7 @@ namespace PhoneCast
         {
             androidSession++;   // отменяет отложенные поиск телефона и переподключение
 #if TEST_BUILD
-            CloseFpsWindow();
+            if(usbSession?.Streaming!=true && proc==null)CloseFpsWindow();
 #endif
             Process p = scrcpyProc;
             scrcpyProc = null;

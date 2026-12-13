@@ -619,102 +619,84 @@ requestAnimationFrame(draw);
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
         Label big, line1, line2, line3;
 
-        /// <summary>
-        /// Подсказка, если телефон не открыл страницу: сервер слушает только домашний адрес компьютера,
-        /// поэтому телефон должен быть в той же сети Wi‑Fi.
-        /// </summary>
-        string Hint(string ip)
-        {
-            if (ip == null) return "";
-            return "Страница открывается только по адресу " + ip + ": телефон должен быть в той же сети Wi‑Fi.\n\n";
-        }
-
         public LatencyForm(Func<MirrorWindow> find, string phoneAddress, bool createdFirewallRule)
         {
             meter = new LatencyMeter(find);
-            Ui.Dialog(this, "Замер задержки (тестовая сборка)");
+            Ui.Dialog(this, "Замер задержки");
+            WindowChrome.Apply(this);
             MinimizeBox = true;
-            ClientSize = new Size(640, 420);
-
+            DoubleBuffered = true;
+            ClientSize = new Size(686, 566);
             string ip = LatencyServer.LocalAddress(phoneAddress);
-            // Адрес страницы содержит одноразовый код этого замера.
             string url = ip != null ? server.Url(ip) : null;
 
-            Label steps = new Label();
-            steps.SetBounds(16, 14, 370, 226);
-            steps.Text = "1. Включите вывод экрана телефона (iPhone или Android).\n\n"
-                + "2. На телефоне наведите камеру на код справа и откройте страницу в браузере"
-                + (url != null ? " (адрес: " + url + ")" : "") + ".\n\n"
-                + "3. Оставьте страницу с зелёной рамкой открытой. Замер начнётся автоматически в любой ориентации.\n\n"
-                + Hint(ip)
-                + "Задержка — время от кадра на экране телефона до того же кадра на компьютере.";
-
-            PictureBox qr = new PictureBox();
-            qr.SizeMode = PictureBoxSizeMode.Zoom;
-            qr.SetBounds(400, 14, 224, 224);
-            if (url != null) qr.Image = Qr.Render(url, 6);
-
-            big = new Label();
-            big.Font = new Font("Consolas", 24f, FontStyle.Bold);
-            big.ForeColor = Theme.Accent;
-            big.SetBounds(16, 240, 600, 50);
-            line1 = new Label();
-            line1.SetBounds(18, 294, 606, 22);
-            line2 = new Label();
-            line2.SetBounds(18, 318, 606, 40);
-            line3 = new Label();
-            line3.ForeColor = Theme.TextMuted;
-            line3.SetBounds(18, 360, 606, 22);
-
-            Button reset = new ThemedButton();
-            reset.Text = "Сбросить";
-            reset.SetBounds(400, 384, 110, 28);
-            reset.Click += delegate { meter.Reset(); AppLog.Write("замер задержки: статистика сброшена"); };
-            Button close = new ThemedButton();
-            close.Text = "Закрыть";
-            close.SetBounds(514, 384, 110, 28);
-            close.DialogResult = DialogResult.Cancel;
-            CancelButton = close;
-
-            Controls.AddRange(new Control[] { steps, qr, big, line1, line2, line3, reset, close });
-            Theme.Apply(this);
-
-            timer.Interval = 250;
-            timer.Tick += delegate { ShowReport(); };
-            Shown += delegate
+            Label Row(Control parent, string text, int x, int y, int w, int h, float size, bool title=false)
             {
-                try
+                var label = new Label { Text=text, ForeColor=title?Color.White:Color.FromArgb(210,210,210),
+                    Font=new Font(title?"Segoe UI Semibold":"Segoe UI",size),UseMnemonic=false,
+                    BackColor=Color.Transparent, TextAlign=ContentAlignment.MiddleLeft, AutoEllipsis=true };
+                label.SetBounds(x,y,w,h);parent.Controls.Add(label);return label;
+            }
+            Row(this,"Замер задержки",18,10,408,44,19,true);
+            Row(this,"Измеряем время от кадра на телефоне до его появления в окне трансляции.",20,53,648,30,10.5f);
+            Row(this,"01     Подключение",20,94,400,29,12,true);
+            Row(this,"Оставьте видео открытым. У телефона и ПК должна быть общая локальная сеть, даже при показе по USB.",20,125,395,61,10.5f);
+            Row(this,"02     Сканирование",20,197,400,29,12,true);
+            Row(this,"Откройте QR-код камерой телефона. Оставьте страницу с зелёной рамкой в браузере. Замер начнётся автоматически.",20,230,396,80,10.5f);
+            PictureBox qr = new PictureBox { SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.White };
+            qr.SetBounds(439,90,224,224);
+            if(url!=null)qr.Image=Qr.Render(url,6);
+            else qr.Visible=false;
+            Controls.Add(qr);
+#if IOS_USB_DEV
+            Panel results = new DiagnosticsForm.Card();
+#else
+            Panel results = new Panel { BackColor=Theme.Surface };
+#endif
+            results.SetBounds(20,328,646,164); Controls.Add(results);
+            big=Row(results,"Ожидание данных",14,3,614,48,21,true);
+            line1=Row(results,"",16,54,614,26,10);
+            line2=Row(results,"",16,80,614,42,10);
+            line3=Row(results,"",16,123,614,34,10);
+            Button reset = new ThemedButton { Text="Сбросить" };
+            reset.SetBounds(364,506,145,40);
+            reset.Click += delegate { meter.Reset(); ShowReport(); AppLog.Write("замер задержки: статистика сброшена"); };
+            Button close = new ThemedButton { Text="Закрыть", DialogResult=DialogResult.Cancel };
+            close.SetBounds(521,506,145,40);
+            Theme.Primary(close);CancelButton=close;
+            Controls.AddRange(new Control[]{reset,close});
+            timer.Interval=250;
+            timer.Tick+=delegate{ShowReport();};
+            Shown+=delegate
+            {
+                if(url==null || !IPAddress.TryParse(ip,out IPAddress bind))
                 {
-                    // Слушаем адрес в домашней сети: телефон должен дотянуться до него, а не до 0.0.0.0.
-                    IPAddress bind = IPAddress.Any;
-                    if (ip != null) { try { bind = IPAddress.Parse(ip); } catch { } }
-                    server.Start(bind);
-                }
-                catch (Exception ex)
-                {
-                    big.Text = "Ошибка";
-                    line1.Text = "Не удалось открыть страницу для телефона: " + ex.Message;
-                    AppLog.Write("замер задержки: сервер не запущен: " + AppLog.ErrorCode(ex));
+                    big.Text="Нет подключения";
+                    line1.Text="Подключите компьютер к локальной сети и откройте замер ещё раз.";
+                    reset.Enabled=false;
                     return;
                 }
-                if (url == null) line1.Text = "Не найден адрес компьютера в домашней сети.";
-                AppLog.Write(url != null ? "замер задержки: начат" : "замер задержки: адрес не найден");
-                meter.Start();
-                timer.Start();
-                ShowReport();
+                try { server.Start(bind); }
+                catch(Exception ex)
+                {
+                    big.Text="Страница недоступна";
+                    line1.Text="Не удалось запустить локальный сервер. Проверьте подключение к сети.";
+                    reset.Enabled=false;
+                    AppLog.Write("замер задержки: сервер не запущен: "+AppLog.ErrorCode(ex));
+                    return;
+                }
+                AppLog.Write("замер задержки: начат");
+                meter.Start();timer.Start();ShowReport();
             };
-            FormClosed += delegate
+            FormClosed+=delegate
             {
-                timer.Stop();
-                meter.Stop();
-                server.Stop();
+                timer.Stop();timer.Dispose();qr.Image?.Dispose();
+                meter.Stop();server.Stop();
                 AppLog.Write(meter.Summary());
-                // Разрешение в брандмауэре выдавалось только на этот замер — убираем правило за собой.
-                if (createdFirewallRule) LatencyServer.RemoveFirewallRule();
+                if(createdFirewallRule)LatencyServer.RemoveFirewallRule();
             };
-            AutoScaleDimensions = new SizeF(96F, 96F);
+            AutoScaleDimensions = new SizeF(96F,96F);
         }
-
         void ShowReport()
         {
             string[] r = meter.Report();
@@ -730,32 +712,34 @@ requestAnimationFrame(draw);
         /// <summary>Окно с экраном телефона, которое сейчас показывается: iPhone (UxPlay) или Android (scrcpy).</summary>
         MirrorWindow FindMirrorWindow()
         {
-            Process p = proc;
-            if (p != null)
+            MirrorWindow Match(int pid,string windowClass,string description)
             {
-                try
-                {
-                    IntPtr h = WindowShot.Find(p.Id, "GSTD3D11");
-                    if (h != IntPtr.Zero) { MirrorWindow m = new MirrorWindow(); m.Handle = h; m.Source = "iPhone"; return m; }
-                }
-                catch { }
+                if(pid==0)return null;
+                var handle=WindowShot.Find(pid,windowClass);
+                return handle==IntPtr.Zero ? null : new MirrorWindow { Handle=handle,Source=description };
             }
-            Process a = scrcpyProc;
-            if (a != null)
-            {
-                try
-                {
-                    IntPtr h = WindowShot.Find(a.Id, "SDL_app");
-                    if (h != IntPtr.Zero) { MirrorWindow m = new MirrorWindow(); m.Handle = h; m.Source = "Android"; return m; }
-                }
-                catch { }
-            }
-            return null;
+            MirrorWindow AndroidWindow()=>Match(scrcpyProc?.Id??0,"SDL_app","Android");
+            MirrorWindow AirWindow()=>Match(proc?.Id??0,"GSTD3D11","iPhone · AirPlay");
+#if IOS_USB_DEV
+            MirrorWindow CableWindow()=>Match(usbSession?.ReceiverProcessId??0,"PhoneCastIphoneUsbPreview","iPhone · USB");
+            if(isAndroid)return AndroidWindow()??CableWindow()??AirWindow();
+            if(isUsb)return CableWindow()??AirWindow()??AndroidWindow();
+            return AirWindow()??CableWindow()??AndroidWindow();
+#else
+            return AirWindow()??AndroidWindow();
+#endif
         }
-
         void OpenLatencyMeter()
         {
             AppLog.Write("кнопка: Замер задержки");
+            if(FindMirrorWindow()==null){
+                NoticeDialog.Show(this,"Сначала запустите трансляцию и разверните окно видео.","Замер задержки");
+                return;
+            }
+            if(LatencyServer.LocalAddress(PhoneHost())==null){
+                NoticeDialog.Show(this,"Для замера подключите телефон и компьютер к одной локальной сети.","Замер задержки");
+                return;
+            }
             string exe = Application.ExecutablePath;
             // Правило брандмауэра нужно только на время замера: запоминаем, создали ли его сейчас,
             // чтобы убрать за собой при закрытии окна.

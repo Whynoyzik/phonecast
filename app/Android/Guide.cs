@@ -1,4 +1,4 @@
-// Окно «Подключить телефон»: пошаговая подсказка со схемами экранов и QR-код для сопряжения по Wi‑Fi.
+// Окна выбора подключения Android, USB-отладки и сопряжения по Wi‑Fi.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -8,6 +8,157 @@ using System.Windows.Forms;
 
 namespace PhoneCast
 {
+    sealed class AndroidTransportForm : Form
+    {
+        public AndroidTransport Transport { get; private set; }
+
+        public AndroidTransportForm()
+        {
+            Ui.Dialog(this, "Подключить Android");
+            ClientSize = new Size(420, 116);
+            AutoScaleDimensions = new SizeF(96F, 96F);
+
+            Label prompt = new Label { Text = "Как подключить телефон?" };
+            prompt.SetBounds(18, 19, 384, 24);
+
+            Button usb = new ThemedButton { Text = "USB-кабель" };
+            usb.SetBounds(18, 56, 184, 38);
+            usb.Click += delegate { Transport = AndroidTransport.Usb; DialogResult = DialogResult.OK; };
+
+            Button wifi = new ThemedButton { Text = "Wi‑Fi" };
+            wifi.SetBounds(218, 56, 184, 38);
+            wifi.Click += delegate { Transport = AndroidTransport.Wifi; DialogResult = DialogResult.OK; };
+
+            Controls.AddRange(new Control[] { prompt, usb, wifi });
+            Theme.Apply(this);
+        }
+    }
+
+    // Keep connection identifiers in memory. Show only a short distinguishing suffix.
+    sealed class AndroidPicker : Form
+    {
+        readonly ThemedComboBox phones = new ThemedComboBox();
+        AndroidPicker(List<string> devices, AndroidTransport transport)
+        {
+            Ui.Dialog(this, "Android · Выбор телефона");
+            ClientSize = new Size(480, 226);
+            string via = transport == AndroidTransport.Usb ? "USB" : "Wi-Fi";
+            Label title = new Label { Text = "Выберите телефон", Font = new Font("Segoe UI Semibold", 16) };
+            title.SetBounds(22, 16, 436, 40);
+            Label hint = new Label { Text = "Для трансляции по " + via + " доступны следующие устройства.", ForeColor = Theme.TextMuted };
+            hint.SetBounds(22, 59, 436, 42);
+            phones.SetBounds(22, 104, 436, 34);
+            phones.Font = new Font("Segoe UI", 11);
+            foreach (string value in devices)
+            {
+                string key = value.Split(new[] { "._adb-tls-" }, StringSplitOptions.None)[0];
+                int colon = key.LastIndexOf(':');
+                if (colon > 0) key = key.Substring(0, colon);
+                string suffix = key.Length > 4 ? key.Substring(key.Length - 4) : key;
+                phones.Items.Add($"Android {phones.Items.Count + 1}   ·   {via}   ·   …{suffix}");
+            }
+            phones.SelectedIndex = 0;
+            var cancel = new ThemedButton { Text = "Отмена", DialogResult = DialogResult.Cancel };
+            cancel.SetBounds(22, 163, 209, 42);
+            var ok = new ThemedButton { Text = "Начать показ", DialogResult = DialogResult.OK };
+            ok.SetBounds(249, 163, 209, 42);
+            Theme.Primary(ok);
+            AcceptButton = ok;
+            CancelButton = cancel;
+            Controls.AddRange(new Control[]{ title, hint, phones, cancel, ok });
+            Theme.Apply(this);
+            AutoScaleDimensions = new SizeF(96, 96);
+        }
+
+        internal static string SelectPhone(Form owner,List<string> devices,AndroidTransport transport)
+        {
+            if (devices.Count == 0) return null;
+            using var picker = new AndroidPicker(devices, transport);
+            return picker.ShowDialog(owner) == DialogResult.OK && picker.phones.SelectedIndex >= 0
+                ? devices[picker.phones.SelectedIndex] : null;
+        }
+    }
+
+    sealed class UsbConnectForm : Form
+    {
+        public const string AuthorizationHint = "Подтвердите «Разрешить отладку по USB?» на разблокированном телефоне.";
+        public const string CableHint = "Телефон не найден по USB. Проверьте кабель с передачей данных, USB-отладку и драйвер ADB.";
+        public const string MultipleHint = "Выберите Android для трансляции из списка доступных устройств.";
+
+        readonly Label state = new Label();
+        readonly Timer timer = new Timer();
+        bool busy, closed;
+        public string Serial { get; private set; }
+
+        public UsbConnectForm()
+        {
+            Ui.Dialog(this, "Подключить Android по USB");
+            ClientSize = new Size(548, 328);
+            AutoScaleDimensions = new SizeF(96F, 96F);
+            var title = new Label {Text="Подключение по USB", Font=new Font("Segoe UI Semibold",16)};
+            title.SetBounds(22, 14, 504, 38);
+            var steps = new Label
+            {
+                Text = "1.  Разблокируйте телефон и подключите кабель с передачей данных.\n\n"
+                    + "2.  В параметрах разработчика включите «Отладку по USB».\n\n"
+                    + "3.  На телефоне подтвердите «Разрешить отладку по USB?»."
+            };
+            steps.SetBounds(22, 64, 504, 126);
+            state.SetBounds(22, 193, 504, 61);
+            state.ForeColor = Theme.TextMuted;
+            state.Text = "Ищу телефон по USB…";
+            Button cancel = new ThemedButton { Text = "Отмена", DialogResult = DialogResult.Cancel };
+            cancel.SetBounds(382, 268, 144, 40);
+            CancelButton = cancel;
+            Controls.AddRange(new Control[] { title, steps, state, cancel });
+            Theme.Apply(this);
+
+            timer.Interval = 1200;
+            timer.Tick += delegate { Poll(); };
+            Shown += delegate { timer.Start(); Poll(); };
+            FormClosed += delegate { closed = true; timer.Stop(); };
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { closed = true; timer.Dispose(); }
+            base.Dispose(disposing);
+        }
+
+        async void Poll()
+        {
+            if (busy || closed) return;
+            busy = true;
+            try
+            {
+                bool unauthorized = false;
+                List<string> devices = await Task.Run(() => Adb.ReadDevices(AndroidTransport.Usb, out unauthorized));
+                if (closed) return;
+                if (devices.Count == 1 && !unauthorized)
+                {
+                    Serial = devices[0];
+                    timer.Stop();
+                    DialogResult = DialogResult.OK;
+                }
+                else if (devices.Count > 0)
+                {
+                    timer.Stop();
+                    state.Text = MultipleHint;
+                    Serial = AndroidPicker.SelectPhone(this, devices, AndroidTransport.Usb);
+                    if (!closed) DialogResult = Serial == null ? DialogResult.Cancel : DialogResult.OK;
+                }
+                else state.Text = unauthorized ? AuthorizationHint : CableHint;
+            }
+            catch (Exception ex)
+            {
+                if (closed) return;
+                AppLog.Write("поиск Android по USB: ошибка " + AppLog.ErrorCode(ex));
+                state.Text = "Не удалось проверить подключённые USB-устройства. Проверьте драйвер ADB.";
+            }
+            finally { busy = false; }
+        }
+    }
+
     class ConnectForm : Form
     {
         // Телефон, отсканировав код, объявляет в сети службу сопряжения с этим именем;
@@ -34,52 +185,86 @@ namespace PhoneCast
 
         public ConnectForm()
         {
-            Ui.Dialog(this, "Подключить телефон Android");
+            Ui.Dialog(this, "Подключить Android по Wi‑Fi");
             ClientSize = new Size(860, 560);
 
             StepsPanel steps = new StepsPanel();
             steps.SetBounds(0, 0, 520, 560);
 
             Label qrTitle = new Label();
-            qrTitle.Text = "Шаг 3: наведите камеру на код";
-            qrTitle.Font = new Font("Segoe UI Semibold", 11f);
+            qrTitle.Text = "Сопряжение по QR-коду";
+            qrTitle.Font = new Font("Segoe UI Semibold", 14f);
             qrTitle.ForeColor = Theme.Text;
-            qrTitle.SetBounds(536, 20, 310, 26);
+            qrTitle.SetBounds(536, 16, 310, 35);
 
             PictureBox qr = new PictureBox();
             qr.SizeMode = PictureBoxSizeMode.Zoom;
             qr.SetBounds(546, 54, 290, 290);
-            qr.Image = Qr.Render("WIFI:T:ADB;S:" + pairName + ";P:" + pairPassword + ";;", 8);
+            qr.Visible = false;
+
+            Panel qrGate = new Panel();
+            qrGate.SetBounds(536, 54, 310, 290);
+            Label scannerHint = new Label
+            {
+                Text = "Используйте сканер в разделе «Отладка по Wi-Fi» на телефоне. Обычная камера не выполнит сопряжение.",
+                ForeColor = Theme.TextMuted
+            };
+            scannerHint.SetBounds(0, 0, 310, 92);
+            CheckBox confirmed = new CheckBox
+            {
+                Text = "Я открыл сканер в настройках отладки по Wi-Fi",
+                AutoSize = false
+            };
+            confirmed.SetBounds(0, 103, 310, 54);
+            Button showQr = new ThemedButton { Text = "Показать QR-код", Enabled = false };
+            showQr.SetBounds(0, 169, 310, 44);
+            Theme.Primary(showQr);
+            confirmed.CheckedChanged += delegate { showQr.Enabled = confirmed.Checked; };
+            showQr.Click += delegate
+            {
+                if (!confirmed.Checked || qr.Image != null) return;
+                qr.Image = Qr.Render("WIFI:T:ADB;S:" + pairName + ";P:" + pairPassword + ";;", 8);
+                qrTitle.Text = "Отсканируйте QR-код";
+                qrGate.Visible = false;
+                qr.Visible = true;
+                SetState("Жду сопряжения…", Theme.TextMuted);
+                AppLog.Write("QR Android показан после подтверждения инструкции");
+                timer.Start();
+            };
+            qrGate.Controls.AddRange(new Control[] { scannerHint, confirmed, showQr });
 
             state = new Label();
             state.SetBounds(536, 354, 310, 84);
             state.ForeColor = Theme.TextMuted;
-            state.Text = "Жду, когда телефон отсканирует код…";
 
             LinkLabel manual = new LinkLabel();
-            manual.Text = "Код не сканируется? Ввести цифры вручную";
+            manual.Text = "Ввести код вручную";
             manual.SetBounds(536, 446, 310, 22);
             manual.LinkClicked += delegate { ManualPair(); };
 
             Label once = new Label();
             once.ForeColor = Theme.TextMuted;
-            once.Text = "Всё это делается один раз. Дальше достаточно нажать «Вывод экрана».";
+            once.Text = "При следующем подключении нажмите «Запустить трансляцию».";
             once.SetBounds(536, 476, 310, 40);
 
             Button close = new ThemedButton();
             close.Text = "Закрыть";
-            close.SetBounds(736, 518, 110, 30);
+            close.SetBounds(706, 516, 140, 36);
             close.DialogResult = DialogResult.Cancel;
             CancelButton = close;
 
-            Controls.AddRange(new Control[] { steps, qrTitle, qr, state, manual, once, close });
+            Controls.AddRange(new Control[] { steps, qrTitle, qr, qrGate, state, manual, once, close });
             Theme.Apply(this);
 
             timer = new Timer();
             timer.Interval = 1200;
             timer.Tick += delegate { Poll(); };
-            Shown += delegate { AppLog.Write("окно подключения Android открыто"); timer.Start(); };
-            FormClosed += delegate { timer.Stop(); };
+            Shown += delegate { AppLog.Write("окно подключения Android открыто"); };
+            FormClosed += delegate
+            {
+                timer.Stop();
+                qr.Image?.Dispose();
+            };
             AutoScaleDimensions = new SizeF(96F, 96F);
         }
 
@@ -148,7 +333,7 @@ namespace PhoneCast
                         if (!pairGaveUp)
                         {
                             pairGaveUp = true;
-                            SetState("Связать автоматически не получилось. Нажмите «Код не сканируется? Ввести цифры вручную» "
+                            SetState("Связать автоматически не получилось. Нажмите «Ввести код вручную» "
                                 + "и введите код из раздела «Отладка по Wi‑Fi» на телефоне.", Theme.Warning);
                         }
                         return;
@@ -211,6 +396,7 @@ namespace PhoneCast
                 // Не сдаёмся: телефон уже связан, и как только он появится в сети, окно закроется само.
                 paired = true;
                 pairedHost = host;
+                timer.Start();
                 SetState("Телефон связан, но пока не виден в сети. Окно закроется само, как только он появится.\nЕсли этого не происходит — выключите и включите «Отладку по Wi‑Fi» на телефоне.", Theme.Warning);
             }
             return true;
@@ -245,40 +431,46 @@ namespace PhoneCast
 
         public CodeForm(string knownAddress)
         {
-            Ui.Dialog(this, "Подключение по коду");
-            ClientSize = new Size(420, 236);
+            Ui.Dialog(this, "Android · Подключение по коду");
+            ClientSize = new Size(490, 314);
 
+            var title = new Label { Text = "Подключение по коду", Font = new Font("Segoe UI Semibold", 16) };
+            title.SetBounds(22, 14, 446, 38);Controls.Add(title);
             Label hint = new Label();
             hint.Text = "На телефоне: «Отладка по Wi‑Fi» → «Подключить устройство с помощью кода подключения». "
                 + "Телефон покажет код из 6 цифр и адрес вида 192.168.1.67:37123.";
-            hint.SetBounds(16, 12, 388, 62);
+            hint.SetBounds(22, 59, 446, 65);
 
             Label l1 = new Label();
             l1.Text = "Код (6 цифр)";
-            l1.SetBounds(16, 84, 150, 22);
+            l1.SetBounds(22, 137, 160, 25);
             code = new TextBox();
-            code.SetBounds(170, 81, 234, 26);
+            code.Font = new Font("Segoe UI",11);code.SetBounds(181, 133, 287, 28);
             code.MaxLength = 6;
 
             Label l2 = new Label();
             l2.Text = "IP‑адрес и порт";
-            l2.SetBounds(16, 120, 150, 22);
+            l2.SetBounds(22, 176, 160, 25);
             address = new TextBox();
-            address.SetBounds(170, 117, 234, 26);
+            address.Font = new Font("Segoe UI",11);address.SetBounds(181, 172, 287, 28);
             address.Text = knownAddress;
 
             Label found = new Label();
             found.ForeColor = Theme.TextMuted;
             found.Text = knownAddress.Length > 0 ? "Адрес найден автоматически — проверьте, что он совпадает с телефоном." : "";
-            found.SetBounds(16, 150, 388, 36);
+            found.SetBounds(22, 208, 446, 39);
 
             Button ok = new ThemedButton();
             ok.Text = "Подключить";
-            ok.SetBounds(184, 194, 110, 30);
+            ok.SetBounds(254, 254, 214, 40);
             Theme.Primary(ok);
             ok.Click += delegate
             {
-                if (Code.Length != 6 || Address.IndexOf(':') < 0)
+                int split = Address.LastIndexOf(':');
+                if (Code.Length != 6 || Array.Exists(Code.ToCharArray(), c => c < '0' || c > '9') ||
+                    split <= 0 || !System.Net.IPAddress.TryParse(Address.Substring(0,split), out _) ||
+                    !ushort.TryParse(Address.Substring(split+1), System.Globalization.NumberStyles.None,
+                        System.Globalization.CultureInfo.InvariantCulture, out ushort port) || port == 0)
                 {
                     NoticeDialog.Show(this, "Введите 6 цифр кода и адрес с портом, как на экране телефона.", Text);
                     return;
@@ -287,7 +479,7 @@ namespace PhoneCast
             };
             Button cancel = new ThemedButton();
             cancel.Text = "Отмена";
-            cancel.SetBounds(300, 194, 104, 30);
+            cancel.SetBounds(22, 254, 214, 40);
             cancel.DialogResult = DialogResult.Cancel;
             AcceptButton = ok;
             CancelButton = cancel;
@@ -298,125 +490,45 @@ namespace PhoneCast
         }
     }
 
-    /// <summary>Три шага со схематичными экранами телефона. Это схемы, а не снимки: названия пунктов у производителей немного отличаются.</summary>
+    // Keep instructions visible next to the code, including at a high system scale.
     class StepsPanel : Panel
     {
-        /// <summary>
-        /// Шрифт в пиксельных единицах: вся схема нарисована в координатах при 96 точках на дюйм,
-        /// а масштаб экрана добавляет ScaleTransform в OnPaint. В пунктах шрифт масштабировался бы дважды.
-        /// </summary>
-        static Font Px(string family, float pixels, FontStyle style)
-        {
-            return new Font(family, pixels, style, GraphicsUnit.Pixel);
-        }
-
-        public StepsPanel()
-        {
-            DoubleBuffered = true;
-            BackColor = Theme.Background;
-        }
+        public StepsPanel() { DoubleBuffered = true; BackColor = Theme.Background; }
 
         protected override void OnPaint(PaintEventArgs e)
         {
+            base.OnPaint(e);
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-            float k = g.DpiX / 96f;
-            g.ScaleTransform(k, k);
-
-            // Тонкая линия отделяет схемы от правой части с QR-кодом.
-            using (Pen divider = new Pen(Theme.Border))
-                g.DrawLine(divider, ClientSize.Width / k - 1, 16, ClientSize.Width / k - 1, ClientSize.Height / k - 16);
-
-            using (SolidBrush text = new SolidBrush(Theme.Text))
-            using (Font title = Px("Segoe UI Semibold", 16f, FontStyle.Regular))
-                g.DrawString("Как подключить телефон", title, text, 20, 16);
-
-            DrawStep(g, 0, "1", "Включите режим разработчика",
-                "Настройки → «О телефоне» (на Samsung — «Сведения о телефоне»). Найдите «Номер сборки» и нажмите его семь раз подряд.",
-                "О телефоне", new[] { "Имя устройства", "Версия Android", "Номер сборки", "Версия ядра" }, 2, false, "нажать 7 раз");
-            DrawStep(g, 1, "2", "Включите отладку по Wi‑Fi",
-                "Настройки → «Параметры разработчика». Включите «Отладка по Wi‑Fi» (или «Беспроводная отладка»). Телефон должен быть в той же сети Wi‑Fi, что и компьютер.",
-                "Параметры разработчика", new[] { "Отладка по USB", "Отладка по Wi‑Fi", "Отчёт об ошибке", "Не выключать экран" }, 1, true, "включить");
-            DrawStep(g, 2, "3", "Отсканируйте код",
-                "Нажмите на саму строку «Отладка по Wi‑Fi», затем «Подключить устройство с помощью QR‑кода» и наведите камеру на код справа.",
-                "Отладка по Wi‑Fi", new[] { "Имя устройства", "IP‑адрес и порт", "Подключить по QR‑коду", "Подключить по коду" }, 2, false, "нажать");
-        }
-
-        static void DrawStep(Graphics g, int index, string number, string title, string text,
-            string screenTitle, string[] rows, int highlight, bool toggle, string action)
-        {
-            float top = 56 + index * 166;
-            // схема экрана телефона
-            RectangleF phone = new RectangleF(20, top, 168, 150);
-            using (GraphicsPath path = Rounded(phone, 12))
-            using (SolidBrush fill = new SolidBrush(Theme.Surface))
-            using (Pen border = new Pen(Theme.Border, 2f))
+            g.ScaleTransform(DeviceDpi / 96f, DeviceDpi / 96f);
+            using var title = new Font("Segoe UI Semibold", 21f, GraphicsUnit.Pixel);
+            using var heading = new Font("Segoe UI Semibold", 17f, GraphicsUnit.Pixel);
+            using var body = new Font("Segoe UI", 15f, GraphicsUnit.Pixel);
+            using var ink = new SolidBrush(Theme.Text);
+            using var secondary = new SolidBrush(Color.FromArgb(209,209,209));
+            using var edge = new Pen(Theme.Border);
+            using var center = new StringFormat { Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center };
+            g.DrawString("Настройка Android по Wi-Fi", title, ink, 19, 16);
+            void Step(int index, string caption, string instructions)
             {
-                g.FillPath(fill, path);
-                g.DrawPath(border, path);
+                int y = 60 + (index-1)*164;
+                var r = new Rectangle(18,y,490,150);
+                using var card = GlassDrawing.Rounded(r,16);
+                using var fill = new LinearGradientBrush(r,Color.FromArgb(37,37,37),Color.FromArgb(18,18,18),60f);
+                g.FillPath(fill,card);
+                g.DrawPath(edge,card);
+                var badge = new RectangleF(36,y+17,30,30);
+                g.FillEllipse(Brushes.White,badge);
+                g.DrawString(index.ToString(),heading,Brushes.Black,badge,center);
+                g.DrawString(caption,heading,ink,76,y+20);
+                g.DrawString(instructions,body,secondary,new RectangleF(36,y+56,453,86));
             }
-            using (Font small = Px("Segoe UI", 10f, FontStyle.Regular))
-            using (Font smallBold = Px("Segoe UI Semibold", 10f, FontStyle.Regular))
-            using (SolidBrush mark = new SolidBrush(Theme.AccentSoft))
-            using (Pen markPen = new Pen(Theme.Accent, 1.5f))
-            using (SolidBrush blue = new SolidBrush(Theme.Accent))
-            using (SolidBrush textBrush = new SolidBrush(Theme.Text))
-            {
-                g.DrawString("‹ " + screenTitle, smallBold, textBrush, phone.X + 8, phone.Y + 8);
-                for (int i = 0; i < rows.Length; i++)
-                {
-                    RectangleF row = new RectangleF(phone.X + 6, phone.Y + 30 + i * 28, phone.Width - 12, 25);
-                    if (i == highlight)
-                    {
-                        using (GraphicsPath rp = Rounded(row, 5))
-                        {
-                            g.FillPath(mark, rp);
-                            g.DrawPath(markPen, rp);
-                        }
-                    }
-                    g.DrawString(rows[i], small, textBrush, new RectangleF(row.X + 5, row.Y + 5, row.Width - (toggle && i == highlight ? 34 : 8), 16));
-                    if (toggle && i == highlight)
-                    {
-                        RectangleF sw = new RectangleF(row.Right - 28, row.Y + 7, 22, 11);
-                        using (GraphicsPath sp = Rounded(sw, 5.5f)) g.FillPath(blue, sp);
-                        using (SolidBrush knob = new SolidBrush(Theme.Background))
-                            g.FillEllipse(knob, sw.Right - 10, sw.Y + 1.5f, 8, 8);
-                    }
-                }
-            }
-
-            // номер и текст шага
-            using (SolidBrush marker = new SolidBrush(Theme.Accent))
-            using (SolidBrush markerText = new SolidBrush(Theme.Background))
-            using (Font num = Px("Segoe UI Semibold", 15f, FontStyle.Regular))
-            using (Font head = Px("Segoe UI Semibold", 14f, FontStyle.Regular))
-            using (Font body = Px("Segoe UI", 13f, FontStyle.Regular))
-            using (Font act = Px("Segoe UI Semibold", 11f, FontStyle.Regular))
-            using (SolidBrush gray = new SolidBrush(Theme.TextMuted))
-            using (SolidBrush textBrush = new SolidBrush(Theme.Text))
-            {
-                g.FillRectangle(marker, 204, top + 2, 26, 26);
-                using StringFormat center = new StringFormat();
-                center.Alignment = StringAlignment.Center;
-                center.LineAlignment = StringAlignment.Center;
-                g.DrawString(number, num, markerText, new RectangleF(204, top + 2, 26, 26), center);
-                g.DrawString(title, head, textBrush, 238, top + 4);
-                g.DrawString(text, body, gray, new RectangleF(204, top + 36, 300, 92));
-                g.DrawString("На схеме: " + action + " выделенную строку", act, marker, 204, top + 130);
-            }
-        }
-
-        static GraphicsPath Rounded(RectangleF r, float radius)
-        {
-            float d = radius * 2;
-            GraphicsPath p = new GraphicsPath();
-            p.AddArc(r.X, r.Y, d, d, 180, 90);
-            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
-            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
-            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
-            p.CloseFigure();
-            return p;
+            Step(1,"Включите режим разработчика",
+                "В настройках откройте «О телефоне». На Samsung выберите «Сведения о телефоне» → «Сведения о ПО». Семь раз нажмите «Номер сборки».");
+            Step(2,"Включите отладку по Wi-Fi",
+                "Подключите телефон и компьютер к одной сети Wi-Fi. В разделе «Для разработчиков» включите «Отладку по Wi-Fi» или «Беспроводную отладку».");
+            Step(3,"Откройте сканер на телефоне",
+                "Нажмите на строку «Отладка по Wi-Fi» и выберите «Подключить устройство с помощью QR-кода». Справа отметьте, что сканер открыт, и нажмите «Показать QR-код».");
         }
     }
 }

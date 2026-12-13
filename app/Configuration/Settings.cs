@@ -13,6 +13,14 @@ namespace PhoneCast
         static string path;
 
         static readonly string[,] Defaults = {
+            { "ui.closeAction", "ask" }, { "iosusb.rotateWindow", "0" },
+            { "iosusb.keys", "121,122,27,49,48,38,40,37,39,77" },
+            { "iosusb.volume", "100" }, { "iosusb.delay", "0" },
+            { "iosusb.audio", "1" }, { "iosusb.native", "0" },
+            { "iosusb.full", "0" }, { "iosusb.top", "0" },
+            { "iosusb.stats", "1" }, { "iosusb.smooth", "1" },
+            { "iosusb.cpu", "0" }, { "iosusb.reconnect", "0" },
+            { "iosusb.last", "1" }, { "ui.railPinned", "0" },
             // iPhone
             { "iphone.mode", "0" },        // 0 — HEVC, родное разрешение; 1 — H.264, высота 1080
             { "iphone.fps", "60" },
@@ -21,6 +29,7 @@ namespace PhoneCast
             { "iphone.autostart", "0" },
             { "iphone.hevc.decoder", "auto" },  // выбор декодера HEVC в тестовой сборке
             // Android
+            { "android.transport", "0" },  // 0 — Wi-Fi, 1 — USB
             { "android.size", "0" },       // наибольшая сторона в пикселях, 0 — родное разрешение
             { "android.fps", "60" },
             { "android.bitrate", "16" },   // Мбит/с
@@ -44,6 +53,7 @@ namespace PhoneCast
         {
             path = Path.Combine(dir, "PhoneCast.ini");
             values.Clear();
+            profiles.Clear(); contexts.Clear(); active.Clear();
             for (int i = 0; i < Defaults.GetLength(0); i++) values[Defaults[i, 0]] = Defaults[i, 1];
             try
             {
@@ -54,23 +64,117 @@ namespace PhoneCast
                     string key = line.Substring(0, eq).Trim(), value = line.Substring(eq + 1).Trim();
                     if (key == "mode") key = "iphone.mode";   // файл от версий до 0.4
                     if (values.ContainsKey(key)) values[key] = value;
+                    else if (key == "profileStore") ReadStore(value, profiles);
+                    else if (key == "deviceStore") ReadStore(value, contexts);
                 }
             }
             catch { }
         }
 
-        public static void Save()
+        // Each family has one live settings set, even when another device tab is open.
+        // Store only hashes of USB IDs and ADB endpoints. Never include these tables in Dump().
+        static readonly Dictionary<string,string> active = new();
+        static readonly Dictionary<string,Dictionary<string,string>> profiles = new();
+        static readonly Dictionary<string,Dictionary<string,string>> contexts = new();
+        static readonly string[] modes = { "iosusb", "iphone", "androidusb", "androidwifi" };
+
+        static string Family(string mode) => mode.StartsWith("android",StringComparison.Ordinal) ? "android" : mode;
+        static IEnumerable<string> Keys(string mode)
+        {
+            string prefix = Family(mode) + ".";
+            for(int i=0;i<Defaults.GetLength(0);i++){
+                string k=Defaults[i,0];
+                if(k.StartsWith(prefix,StringComparison.Ordinal) &&
+                    k is not ("android.transport" or "android.lastdevice" or "iosusb.last" or "iphone.autostart"))
+                    yield return k;
+            }
+        }
+        static Dictionary<string,string> Capture(string mode)
+        {
+            var result=new Dictionary<string,string>();
+            foreach(string k in Keys(mode))result[k]=Get(k);
+            return result;
+        }
+        static void Restore(string mode,Dictionary<string,string> saved)
+        {
+            foreach(string k in Keys(mode))
+                Set(k,saved.TryGetValue(k,out var v) && v!=null && v.Length<512 && !v.Contains('\n') && !v.Contains('\r') ? v : Default(k));
+        }
+        static void ReadStore(string value,Dictionary<string,Dictionary<string,string>> store)
+        {
+            try{
+                var decoded=System.Text.Json.JsonSerializer.Deserialize<Dictionary<string,Dictionary<string,string>>>(Convert.FromBase64String(value));
+                if(decoded==null)return;
+                foreach(var pair in decoded)
+                    if(pair.Key.Length<=100 && pair.Value!=null)store[pair.Key]=pair.Value;
+            }catch(FormatException){}catch(System.Text.Json.JsonException){}
+        }
+        static string EncodeStore(Dictionary<string,Dictionary<string,string>> store) =>
+            Convert.ToBase64String(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(store));
+
+        internal static bool SelectContext(string mode,string device)
+        {
+            if(Array.IndexOf(modes,mode)<0)throw new ArgumentOutOfRangeException(nameof(mode));
+            string family=Family(mode);
+            string id=mode;
+            if(!string.IsNullOrWhiteSpace(device)){
+                byte[] raw=Encoding.UTF8.GetBytes(mode+"|"+device.Trim());
+                id+="."+Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(raw));
+            }
+            if(active.TryGetValue(family,out var previous)){
+                if(previous==id)return false;
+                contexts[previous]=Capture(family);
+            }
+            // Seed both Android transports from legacy values before either is edited.
+            foreach(string candidate in modes)
+                if(Family(candidate)==family && !contexts.ContainsKey(candidate))contexts[candidate]=Capture(family);
+            active[family]=id;
+            Restore(mode,contexts.TryGetValue(id,out var saved)?saved:contexts[mode]);
+            return true;
+        }
+
+        internal static IEnumerable<string> ProfileNames(string mode)
+        {
+            string prefix=mode+".";
+            foreach(string key in profiles.Keys)
+                if(key.StartsWith(prefix,StringComparison.Ordinal))yield return key.Substring(prefix.Length);
+        }
+        internal static bool ProfileMatches(string mode,string name)
+        {
+            if(!profiles.TryGetValue(mode+"."+name,out var saved))return false;
+            foreach(string k in Keys(mode))if(!saved.TryGetValue(k,out var v)||v!=Get(k))return false;
+            return true;
+        }
+        internal static void ApplyNamed(string mode,string name)
+        {
+            if(profiles.TryGetValue(mode+"."+name,out var saved))Restore(mode,saved);
+        }
+        internal static bool SaveNamed(string mode,string name)
+        {
+            string key=mode+"."+name;
+            profiles.TryGetValue(key,out var old);
+            profiles[key]=Capture(mode);
+            if(WriteFile())return true;
+            if(old==null)profiles.Remove(key);else profiles[key]=old;
+            return false;
+        }
+        public static void Save() => WriteFile();
+        static bool WriteFile()
         {
             string temp = path + ".tmp";
             try
             {
                 StringBuilder sb = new StringBuilder();
                 for (int i = 0; i < Defaults.GetLength(0); i++) sb.Append(Defaults[i, 0]).Append('=').Append(values[Defaults[i, 0]]).Append("\r\n");
+                foreach(var context in active)contexts[context.Value]=Capture(context.Key);
+                if(contexts.Count>0)sb.Append("deviceStore=").Append(EncodeStore(contexts)).Append("\r\n");
+                if(profiles.Count>0)sb.Append("profileStore=").Append(EncodeStore(profiles)).Append("\r\n");
                 File.WriteAllText(temp, sb.ToString(), new UTF8Encoding(false));
                 if (File.Exists(path)) File.Replace(temp, path, null);
                 else File.Move(temp, path);
+                return true;
             }
-            catch { }
+            catch { return false; }
             finally
             {
                 try { if (File.Exists(temp)) File.Delete(temp); } catch { }
@@ -116,7 +220,7 @@ namespace PhoneCast
             for (int i = 0; i < Defaults.GetLength(0); i++)
             {
                 string key = Defaults[i, 0];
-                if (key == "firewall.declined" || key == "android.lastdevice") continue;
+                if (key is "firewall.declined" or "android.lastdevice" or "iosusb.keys" or "ui.closeAction") continue;
                 string value = key switch
                 {
                     "android.codec" => Allowed(key, "h264", "h265", "av1"),
@@ -135,7 +239,7 @@ namespace PhoneCast
 
         public static string UxplayArgs()
         {
-            string fps = Allowed("iphone.fps", "60", "30", "120");
+            string fps = Allowed("iphone.fps", "60", "30", "90", "120");
             StringBuilder a = new StringBuilder();
             if (Int("iphone.mode") == 1)
             {
@@ -164,7 +268,7 @@ namespace PhoneCast
         public static string IphoneSummary()
         {
             return (Int("iphone.mode") == 1 ? "H.264, высота 1080" : "HEVC, родное разрешение")
-                + " · " + Allowed("iphone.fps", "60", "30", "120") + " к/с · звук " + (On("iphone.audio") ? "вкл" : "выкл");
+                + " · " + Allowed("iphone.fps", "60", "30", "90", "120") + " к/с · звук " + (On("iphone.audio") ? "вкл" : "выкл");
         }
 
         // ---------- Android (scrcpy) ----------

@@ -1,62 +1,40 @@
-// Профили — готовые наборы настроек картинки одной кнопкой.
-// Профиль меняет только то, что влияет на задержку, качество и нагрузку; звук, управление и окно не трогает.
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Linq;
 using System.Windows.Forms;
 
 namespace PhoneCast
 {
+    // Presets touch only fields supported by this receiver. Saved profiles capture
+    // the complete transport-specific settings, including manually edited fields.
     static class Profiles
     {
-        public static readonly string[] Names = {
-            "Обычный (рекомендуется)",
-            "Минимальная задержка",
-            "Максимум качества",
-            "Слабый компьютер"
+        internal static readonly string[] Names = { "Минимальная задержка", "Сбалансированный", "Максимальное качество" };
+        internal const string CustomName = "Пользовательский";
+
+        static (string[] Keys,string[][] Values) Presets(string mode) => mode switch {
+            "iosusb" => (new[]{"iosusb.native","iosusb.smooth","iosusb.cpu"},
+                new[]{new[]{"0","0","0"},new[]{"0","1","0"},new[]{"1","1","0"}}),
+            "iphone" => (new[]{"iphone.mode","iphone.fps"},
+                new[]{new[]{"1","60"},new[]{"0","60"},new[]{"0","120"}}),
+            _ => (new[]{"android.size","android.fps","android.bitrate","android.bitrate.custom","android.codec","android.audiobuf"},
+                new[]{new[]{"1920","60","8","0","h264","40"},new[]{"0","60","16","0","h264","40"},
+                    new[]{"0","60","32","0","h264","40"}})
         };
 
-        public const string CustomName = "Свои настройки";
-
-        static readonly string[] Keys = {
-            "iphone.mode", "iphone.fps",
-            "android.size", "android.fps", "android.bitrate", "android.bitrate.custom", "android.codec", "android.audiobuf"
-        };
-
-        // Значения в порядке Keys. Кодек Android везде H.264: H.265 и AV1 есть не на всех телефонах.
-        // android.bitrate.custom = 0 означает «использовать выбор из списка android.bitrate».
-        static readonly string[][] Values = {
-            // Обычный — значения по умолчанию
-            new[] { "0", "60", "0",    "60", "16", "0", "h264", "40" },
-            // Минимальная задержка — меньше данных в пути: H.264 для iPhone, Full HD и 8 Мбит/с для Android.
-            // Запас звука оставлен 40 мс: 20 мс ниже значения scrcpy по умолчанию и даёт щелчки.
-            new[] { "1", "60", "1920", "60", "8",  "0", "h264", "40" },
-            // Максимум качества — родное разрешение и высокий битрейт
-            new[] { "0", "60", "0",    "60", "32", "0", "h264", "40" },
-            // Слабый компьютер — меньше кадров и пикселей, больше запас звука
-            new[] { "1", "30", "1280", "30", "8",  "0", "h264", "80" },
-        };
-
-        public static readonly string[] Hints = {
-            "iPhone: HEVC в родном разрешении, 60 к/с. Android: родное разрешение, 60 к/с, 16 Мбит/с.",
-            "iPhone: H.264, 60 к/с. Android: до 1920 пикселей, 60 к/с, 8 Мбит/с.",
-            "iPhone: HEVC в родном разрешении, 60 к/с. Android: родное разрешение, 60 к/с, 32 Мбит/с.",
-            "iPhone: H.264, 30 к/с. Android: до 1280 пикселей, 30 к/с, 8 Мбит/с.",
-        };
-
-        public static void Apply(int index)
+        internal static int Current(string mode)
         {
-            for (int i = 0; i < Keys.Length; i++) Settings.Set(Keys[i], Values[index][i]);
-            Settings.Save();
+            var (keys,values)=Presets(mode);
+            for(int i=0;i<values.Length;i++)
+                if(keys.Select(Settings.Get).SequenceEqual(values[i]))return i;
+            return -1;
         }
 
-        /// <summary>Номер профиля, совпадающего с текущими настройками, или -1 («свои настройки»).</summary>
-        public static int Current()
+        internal static void Apply(string mode,int index)
         {
-            for (int p = 0; p < Values.Length; p++)
-            {
-                bool same = true;
-                for (int i = 0; i < Keys.Length && same; i++) same = Settings.Get(Keys[i]) == Values[p][i];
-                if (same) return p;
-            }
-            return -1;
+            var (keys,values)=Presets(mode);
+            for(int i=0;i<keys.Length;i++)Settings.Set(keys[i],values[index][i]);
         }
     }
 
@@ -65,52 +43,135 @@ namespace PhoneCast
         ComboBox profileBox;
         ToolTip profileTip;
         bool profileUpdating;
+        string profileMode="iosusb";
+        string selectedName;
+        const int NamedStart=4;
 
-        /// <summary>Строка «Профиль» над блоками телефонов.</summary>
         void BuildProfileRow(int top)
         {
-            Label l = new Label();
-            l.Text = "Профиль";
-            l.SetBounds(Gutter, top + 4, 76, 22);
-
-            profileBox = new ThemedComboBox();
-            profileBox.DropDownStyle = ComboBoxStyle.DropDownList;
-            profileBox.Items.AddRange(Profiles.Names);
-            profileBox.Items.Add(Profiles.CustomName);
-            profileBox.SetBounds(Gutter + 84, top, CardWidth - 84, 28);
-            profileTip = new ToolTip();
-            profileBox.SelectedIndexChanged += delegate { ProfileChosen(); };
-
-            Controls.Add(l);
+            profileBox=new ThemedComboBox { DropDownStyle=ComboBoxStyle.DropDownList, Font=Font, AccessibleName="Профиль качества" };
+            profileBox.SetBounds(538,top,288,28);
+            profileTip=new ToolTip();
+            profileBox.SelectedIndexChanged+=delegate{ProfileChosen();};
             Controls.Add(profileBox);
             RefreshProfile();
         }
 
-        /// <summary>Показывает профиль, совпадающий с текущими настройками (после окна настроек или при запуске).</summary>
+        void SwitchProfileContext(string mode,string device)
+        {
+            bool changed=Settings.SelectContext(mode,device);
+            if(mode.StartsWith("android",StringComparison.Ordinal) && androidSummary!=null)
+                androidSummary.Text=Settings.AndroidSummary();
+            if(mode=="iphone" && iphoneSummary!=null)iphoneSummary.Text=Settings.IphoneSummary();
+            // The async Android search may have finished while another page is open.
+            if(mode!=(isAndroid?(isUsb?"androidusb":"androidwifi"):(isUsb?"iosusb":"iphone")))return;
+            if(!changed && profileMode==mode)return;
+            profileMode=mode;
+            selectedName=null;
+            RefreshProfile();
+        }
+
         void RefreshProfile()
         {
-            if (profileBox == null) return;
-            int p = Profiles.Current();
-            profileUpdating = true;
-            profileBox.SelectedIndex = p >= 0 ? p : Profiles.Names.Length;
-            profileUpdating = false;
-            profileTip.SetToolTip(profileBox, p >= 0 ? Profiles.Hints[p] : "Настройки изменены вручную в окнах «Настройки».");
+            if(profileBox==null || profileBox.IsDisposed || profileUpdating)return;
+            profileUpdating=true;
+            profileBox.BeginUpdate();
+            try{
+                string[] names=Settings.ProfileNames(profileMode).OrderBy(n=>n,StringComparer.CurrentCultureIgnoreCase).ToArray();
+                var items=Profiles.Names.Append(Profiles.CustomName).Concat(names).ToArray();
+                if(!profileBox.Items.Cast<string>().SequenceEqual(items)){
+                    profileBox.Items.Clear();
+                    profileBox.Items.AddRange(items);
+                }
+                if(selectedName==null || !Settings.ProfileMatches(profileMode,selectedName))
+                    selectedName=names.FirstOrDefault(n=>Settings.ProfileMatches(profileMode,n));
+                int index=selectedName==null ? Profiles.Current(profileMode) : NamedStart+Array.IndexOf(names,selectedName);
+                profileBox.SelectedIndex=index<0?Profiles.Names.Length:index;
+                profileTip.SetToolTip(profileBox,profileMode=="iosusb"
+                    ? "Профили USB меняют масштаб и сглаживание. Разрешение, битрейт и частоту кадров выбирает iPhone."
+                    : "Выберите готовый профиль или сохраните текущие настройки под своим именем.");
+            }finally{
+                profileBox.EndUpdate();
+                profileUpdating=false;
+            }
+        }
+
+        void SaveCustomProfile()
+        {
+            string mode=profileMode;
+            using var dialog=new Form();
+            Ui.Dialog(dialog,"Сохранить профиль");
+            dialog.ClientSize=new Size(424,180);
+            dialog.ShowInTaskbar=false;
+            var caption=new Label { Text="Название профиля",Font=new Font("Segoe UI Semibold",12) };
+            caption.SetBounds(20,15,382,30);
+            var name=new TextBox { MaxLength=40,Font=new Font("Segoe UI",11),AccessibleName=caption.Text,Text=selectedName??"" };
+            name.SetBounds(21,51,380,30);
+            var hint=new Label{Text="Сохранит параметры выбранного способа подключения."};
+            hint.SetBounds(18,85,392,29);
+            var ok=new ThemedButton{Text="Сохранить"};
+            var cancel=new ThemedButton{Text="Отмена",DialogResult=DialogResult.Cancel};
+            ok.SetBounds(20,122,186,40);cancel.SetBounds(218,122,186,40);
+            Theme.Primary(ok);
+            dialog.Controls.AddRange(new Control[]{caption,name,hint,ok,cancel});
+            dialog.AcceptButton=ok;
+            dialog.CancelButton=cancel;
+            Theme.Apply(dialog);
+            dialog.Shown+=delegate{name.Focus();name.SelectAll();};
+            ok.Click+=delegate{
+                string entered=name.Text.Trim();
+                if(entered.Length==0 || entered.Any(char.IsControl) ||
+                    Profiles.Names.Append(Profiles.CustomName).Contains(entered,StringComparer.CurrentCultureIgnoreCase)){
+                    hint.Text="Введите непустое название, отличное от встроенных.";
+                    name.Focus();return;
+                }
+                string known=Settings.ProfileNames(mode).FirstOrDefault(n=>string.Equals(n,entered,StringComparison.CurrentCultureIgnoreCase));
+                if(known!=null && NoticeDialog.Show(dialog,"Заменить профиль «"+known+"» текущими настройками?",
+                    "Сохранить профиль",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
+                if(!Settings.SaveNamed(mode,known??entered)){
+                    hint.Text="Не удалось записать файл настроек.";return;
+                }
+                selectedName=known??entered;
+                dialog.DialogResult=DialogResult.OK;
+            };
+            if(dialog.ShowDialog(this)==DialogResult.OK)RefreshProfile();
         }
 
         void ProfileChosen()
         {
-            if (profileUpdating) return;
-            int p = profileBox.SelectedIndex;
-            if (p < 0 || p >= Profiles.Names.Length) { RefreshProfile(); return; }   // «Свои настройки» выбрать нельзя
-            if (p == Profiles.Current()) return;
-            Profiles.Apply(p);
-            AppLog.Write("профиль: " + Profiles.Names[p] + "; настройки: " + Settings.Dump());
+            if(profileUpdating)return;
+            int p=profileBox.SelectedIndex;
+            if(p<0)return;
+            if(p==Profiles.Names.Length){
+                // This marks a manually configurable profile without overwriting fields.
+                selectedName=null;
+                profileTip.SetToolTip(profileBox,"Измените параметры в настройках и сохраните профиль под своим именем.");
+                return;
+            }
+            string mode=profileMode;
+            bool usb=mode=="iosusb", air=mode=="iphone";
+            bool restart=false;
+            if(usb && usbSession!=null && usbSession.Running){
+                if(NoticeDialog.Show(this,"Сохранить профиль для следующего запуска USB? Текущая трансляция продолжится без изменений.",
+                    "Профиль iPhone",MessageBoxButtons.YesNo)!=DialogResult.Yes){RefreshProfile();return;}
+            }
+            else if((air && proc!=null) || (!air && !usb && scrcpyProc!=null)){
+                restart=NoticeDialog.Show(this,"Перезапустить трансляцию для применения профиля? Если выбрать «Нет», изменения вступят в силу при следующем запуске.",
+                    "Профиль трансляции",MessageBoxButtons.YesNo)==DialogResult.Yes;
+            }
+            selectedName=p>=NamedStart?(string)profileBox.SelectedItem:null;
+            if(selectedName==null)Profiles.Apply(mode,p);
+            else Settings.ApplyNamed(mode,selectedName);
+            Settings.Save();
             RefreshProfile();
-            iphoneSummary.Text = Settings.IphoneSummary();
-            if (androidSummary != null) androidSummary.Text = Settings.AndroidSummary();
-            // Новые настройки действуют с запуска: если что-то уже работает, перезапускаем.
-            if (proc != null) StartUxplay();
-            if (scrcpyProc != null) { StopAndroid(); EnsureFirewall(); StartAndroid(); }
+            if(usb)UsbChanged();
+            else if(air){
+                iphoneSummary.Text=Settings.IphoneSummary();
+                if(restart && proc!=null)StartUxplay();
+            }else{
+                androidSummary.Text=Settings.AndroidSummary();
+                if(restart && scrcpyProc!=null)RestartAndroid();
+            }
         }
     }
 }

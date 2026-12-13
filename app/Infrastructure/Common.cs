@@ -146,9 +146,9 @@ namespace PhoneCast
         public static readonly Color AccentSoft = Color.FromArgb(35, 233, 233, 233);
         public static readonly Color Text = Color.FromArgb(237, 237, 237);
         public static readonly Color TextMuted = Color.FromArgb(171, 171, 171);
-        public static readonly Color Success = Color.FromArgb(202, 228, 209);
-        public static readonly Color Error = Color.FromArgb(255, 179, 179);
-        public static readonly Color Warning = Color.FromArgb(240, 218, 173);
+        public static readonly Color Success = Color.FromArgb(244, 244, 244);
+        public static readonly Color Error = Color.FromArgb(250, 250, 250);
+        public static readonly Color Warning = Color.FromArgb(221, 221, 221);
         public static readonly Color Border = Color.FromArgb(71, 71, 71);
 
         // Метка главной кнопки окна: переживает повторную раскраску в Apply.
@@ -160,7 +160,7 @@ namespace PhoneCast
         /// <summary>Тёмный фон и светлый текст окна. Вызывать до создания контролов, чтобы цвета наследовались.</summary>
         public static void Window(Form f)
         {
-            f.BackColor = Background;
+            WindowChrome.Apply(f);f.BackColor = Background;
             f.ForeColor = Text;
             f.AutoScroll = true;
             f.Load += delegate
@@ -192,6 +192,8 @@ namespace PhoneCast
         }
 
         /// <summary>Обычная кнопка: тёмная поверхность с тонкой рамкой.</summary>
+        internal static bool IsPrimary(Button b)=>Equals(b.Tag,PrimaryTag);
+        internal static int ComboHeight(ComboBox c)=>Math.Max(24*c.DeviceDpi/96,c.Font.Height+8*c.DeviceDpi/96);
         public static void Button(Button b)
         {
             b.Tag = null;
@@ -230,7 +232,7 @@ namespace PhoneCast
             c.BackColor = Field;
             c.ForeColor = Text;
             c.DrawMode = DrawMode.OwnerDrawFixed;
-            c.ItemHeight = Math.Max(20, c.Font.Height + 6);
+            c.ItemHeight = ComboHeight(c);
             c.DrawItem -= DrawComboItem;
             c.DrawItem += DrawComboItem;
         }
@@ -248,7 +250,7 @@ namespace PhoneCast
         /// <summary>Красит окно и все вложенные контролы. Явно заданные цвета темы сохраняются.</summary>
         public static void Apply(Form f)
         {
-            f.BackColor = Background;
+            WindowChrome.Apply(f);f.BackColor = Background;
             f.ForeColor = Text;
             ApplyChildren(f);
         }
@@ -336,7 +338,7 @@ namespace PhoneCast
             // его нельзя красить как выбранный пункт, иначе весь список всегда выглядит подсвеченным.
             bool edit = (e.State & DrawItemState.ComboBoxEdit) != 0;
             bool selected = !edit && (e.State & DrawItemState.Selected) != 0;
-            using (SolidBrush back = new SolidBrush(selected ? Accent : Field))
+            using (SolidBrush back = new SolidBrush(selected ? Color.White : Background))
                 e.Graphics.FillRectangle(back, e.Bounds);
             if (e.Index < 0 || e.Index >= combo.Items.Count) return;
             Font font = e.Font != null ? e.Font : combo.Font;
@@ -362,7 +364,7 @@ namespace PhoneCast
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
-            g.Clear(BackColor);
+            using(var bg=new SolidBrush(BackColor))g.FillRectangle(bg,ClientRectangle);
             int top = Font.Height / 2;
             using (Pen border = new Pen(Theme.Border))
                 g.DrawRectangle(border, 0, top, Width - 1, Height - top - 1);

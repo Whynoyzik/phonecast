@@ -36,7 +36,7 @@ if (-not $stageRoot.StartsWith($workspace + [IO.Path]::DirectorySeparatorChar, [
 }
 $stage = Join-Path $stageRoot ([guid]::NewGuid().ToString('N'))
 $payload = Join-Path $stage 'PhoneCast'
-$runtime = Join-Path $payload 'runtime'
+$runtime = $payload
 $runtimeBin = Join-Path $runtime 'bin'
 $runtimePlugins = Join-Path $runtime 'lib\gstreamer-1.0'
 $runtimeScanner = Join-Path $runtime 'libexec\gstreamer-1.0'
@@ -103,7 +103,8 @@ try {
     }
     foreach ($dll in Get-UcrtDependencies @($scanner)) { Copy-Item -LiteralPath $dll -Destination $runtimeScanner }
 
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'user-guide.txt') -Destination (Join-Path $payload 'Инструкция.txt')
+    $guide = 'user-guide.txt'
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $guide) -Destination (Join-Path $payload 'Инструкция.txt')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'licenses.txt') -Destination (Join-Path $licenses 'ЛИЦЕНЗИИ.txt')
     Copy-Item -LiteralPath (Join-Path $root 'uxplay\phonecast.patch') -Destination (Join-Path $licenses 'uxplay-phonecast.patch')
     Copy-Item -LiteralPath (Join-Path $root 'third_party\uxplay\LICENSE') -Destination (Join-Path $licenses 'UxPlay-GPL-3.0.txt')

@@ -9,7 +9,9 @@ namespace PhoneCast
     static class AppInfo
     {
         public static string Version { get; } = typeof(AppInfo).Assembly.GetName().Version.ToString(3);
-#if TEST_BUILD
+#if LOCAL_RECEIVER
+        public static string Title { get; } = "PhoneCast " + Version + " (локальная USB)";
+#elif TEST_BUILD
         public static string Title { get; } = "PhoneCast " + Version + " (тестовая сборка)";
 #else
         public static string Title { get; } = "PhoneCast " + Version;

@@ -37,7 +37,7 @@ namespace PhoneCast
         string device = "";
 
         Label status, detail, iphoneSummary;
-        Button btnObs, btnRestart, btnLog, btnIphoneSettings;
+        Button btnRestart, btnLog, btnIphoneSettings;
         NotifyIcon tray;
 
         const int WindowWidth = 568;
@@ -50,7 +50,7 @@ namespace PhoneCast
 
         internal static string ResolveUxplayPath(string appDirectory)
         {
-            string bundled = Path.Combine(appDirectory, "runtime", "bin", "uxplay.exe");
+            string bundled = Path.Combine(appDirectory, "bin", "uxplay.exe");
             if (File.Exists(bundled)) return bundled;
             string local = Path.GetFullPath(Path.Combine(appDirectory, "..", "third_party", "uxplay", "build-phonecast", "uxplay.exe"));
             return File.Exists(local) ? local : DevUxplayPath;
@@ -59,131 +59,14 @@ namespace PhoneCast
         public MainForm()
         {
             UxplayPath = ResolveUxplayPath(dir);
-            string bundled = Path.Combine(dir, "runtime");
+            string bundled = dir;
             runtimeDir = UxplayPath == Path.Combine(bundled, "bin", "uxplay.exe") ? bundled : null;
 
             Text = AppInfo.Title;
-            Font = new Font("Segoe UI", 9.5f);
-            Theme.Window(this);
-            FormBorderStyle = FormBorderStyle.FixedSingle;
-            MaximizeBox = false;
-            AutoScaleMode = AutoScaleMode.Dpi;
-            const int headerHeight = 88;
-            const int profileTop = 106;
-            const int iphoneTop = 150;
-            const int iphoneHeight = 208;
-#if IOS_ONLY
-            int footerTop = iphoneTop + iphoneHeight + 16;
-#else
-            const int androidTop = iphoneTop + iphoneHeight + 10;
-            int footerTop = androidTop + AndroidSectionHeight + 16;
-#endif
-            ClientSize = new Size(WindowWidth, footerTop + 54);
-            StartPosition = FormStartPosition.CenterScreen;
-            Icon = SystemIcons.Application;
-
-            BrandHeader header = new BrandHeader();
-            header.SetBounds(Gutter, 0, CardWidth, headerHeight);
-            Label subtitle = new Label();
-            subtitle.Text = "Экран телефона в Windows и OBS";
-            subtitle.Font = new Font("Consolas", 10f);
-            subtitle.ForeColor = Theme.TextMuted;
-            subtitle.SetBounds(Gutter, 60, 332, 22);
-            Controls.Add(subtitle);
-            Controls.Add(header);
-            BuildProfileRow(profileTop);
-
-            GroupBox iphone = new ThemedGroupBox();
-            iphone.Text = "iPhone";
-            iphone.Font = new Font("Consolas", 11f, FontStyle.Bold);
-            iphone.SetBounds(Gutter, iphoneTop, CardWidth, iphoneHeight);
-            Font normal = Font;
-
-            status = new Label();
-            status.Font = new Font("Segoe UI Semibold", 12f);
-            status.AutoEllipsis = true;
-            status.SetBounds(CardInset, 25, CardContent, 27);
-            detail = new Label();
-            detail.Font = normal;
-            detail.ForeColor = Theme.TextMuted;
-            detail.AutoEllipsis = true;
-            detail.SetBounds(CardInset, 52, CardContent, 48);
-            iphoneDecoderStatus = AddDecoderStatus(iphone, 100);
-
-            // слева — главное действие, справа — вывод в OBS (так же устроен блок Android)
-            btnRestart = new ThemedButton();
-            btnRestart.Font = normal;
-            btnRestart.Text = IphoneOnText;
-            btnRestart.SetBounds(CardInset, 126, CardButtonWidth, 36);
-            Theme.Primary(btnRestart);
-            btnRestart.Click += delegate
-            {
-                AppLog.Write("кнопка: " + btnRestart.Text);
-                if (proc != null) { StopUxplay(); SetIphoneOff(); }
-                else { EnsureFirewall(); StartUxplay(); }
-            };
-
-            btnObs = new ThemedButton();
-            btnObs.Font = normal;
-            btnObs.Text = "Добавить iPhone в OBS";
-            btnObs.SetBounds(CardRight, 126, CardButtonWidth, 36);
-            btnObs.Click += delegate { AddToObsClicked(btnObs, false); };
-
-            iphoneSummary = new Label();
-            iphoneSummary.Font = normal;
-            iphoneSummary.ForeColor = Theme.TextMuted;
-            iphoneSummary.SetBounds(CardInset, 169, CardContent - 132, 32);
-            iphoneSummary.Text = Settings.IphoneSummary();
-
-            btnIphoneSettings = new ThemedButton();
-            btnIphoneSettings.Font = normal;
-            btnIphoneSettings.Text = "Настройки";
-            btnIphoneSettings.SetBounds(CardWidth - CardInset - 120, 168, 120, 32);
-            btnIphoneSettings.Click += delegate
-            {
-                AppLog.Write("кнопка: Настройки iPhone");
-                if (!SettingsDialogs.ShowIphone(this)) return;
-                AppLog.Write("настройки: " + Settings.Dump());
-                iphoneSummary.Text = Settings.IphoneSummary();
-                RefreshProfile();
-                if (proc != null) StartUxplay();   // перезапуск нужен, только если приём сейчас включён
-            };
-
-            iphone.Controls.AddRange(new Control[] { status, detail, btnRestart, btnObs, iphoneSummary, btnIphoneSettings });
-            Controls.Add(iphone);
-#if !IOS_ONLY
-            BuildAndroidSection(androidTop);
-#endif
-
-            // общее для обоих телефонов
-            btnLog = new ThemedButton();
-            btnLog.Text = "Записать лог";
-            btnLog.SetBounds(Gutter, footerTop, 132, 34);
-            btnLog.Click += delegate { SaveLogClicked(); };
-            Controls.Add(btnLog);
-            LinkLabel help = new LinkLabel();
-            help.Text = "Нет картинки?";
-            help.TextAlign = ContentAlignment.MiddleRight;
-            help.SetBounds(WindowWidth - Gutter - 120, footerTop + 6, 120, 22);
-            help.LinkClicked += delegate { ShowBlackScreenHelp(); };
-            Controls.Add(help);
-#if TEST_BUILD
-            // Только в тестовой сборке: в рабочей этих кнопок нет.
-            Button btnFps = new ThemedButton();
-            btnFps.Text = "FPS";
-            btnFps.SetBounds(Gutter + 142, footerTop, 66, 34);
-            btnFps.Click += delegate { ToggleFpsWindow(); };
-            Controls.Add(btnFps);
-            Button btnLatency = new ThemedButton();
-            btnLatency.Text = "Замер задержки";
-            btnLatency.SetBounds(Gutter + 218, footerTop, 144, 34);
-            btnLatency.Click += delegate { OpenLatencyMeter(); };
-            Controls.Add(btnLatency);
-#endif
-
+            BuildDashboard();
             ContextMenuStrip menu = new ContextMenuStrip();
             menu.Items.Add("Открыть PhoneCast", null, delegate { RestoreFromTray(); });
-            menu.Items.Add("Выход", null, delegate { Close(); });
+            menu.Items.Add("Выход", null, delegate { forceExit=true; Close(); });
             Theme.Menu(menu);
             tray = new NotifyIcon();
             tray.Icon = SystemIcons.Application;
@@ -204,11 +87,25 @@ namespace PhoneCast
             {
                 ListenForSecondInstance();
                 WatchNetwork();
-                if (Settings.On("iphone.autostart")) { EnsureFirewall(); StartUxplay(); }
-                else SetIphoneOff();
+
+                SetIphoneOff();
             };
-            FormClosing += delegate
+            FormClosing += delegate(object sender,FormClosingEventArgs e)
             {
+                if(e.CloseReason==CloseReason.UserClosing && !forceExit){
+                    string choice=Settings.Get("ui.closeAction");
+                    if(choice=="ask"){
+                        choice=ChooseClose();
+                        if(choice==null){e.Cancel=true;return;}
+                        Settings.Set("ui.closeAction",choice);Settings.Save();
+                    }
+                    if(choice=="tray"){e.Cancel=true;tray.Visible=true;Hide();return;}
+                    forceExit=true;
+                }
+                if(usbSession.Running && e.CloseReason == CloseReason.UserClosing){
+                    e.Cancel=true; closingUsb=true; usbSession.Stop(); return;
+                }
+                usbSession.Dispose();
                 stopping = true;
                 if (networkTimer != null) networkTimer.Stop();
                 StopUxplay();
@@ -217,8 +114,6 @@ namespace PhoneCast
                 try { if (showEvent != null) { showEvent.Set(); showEvent.Dispose(); } } catch { }
             };
 
-            // Все контролы уже созданы: раскрашиваем окно целиком.
-            Theme.Apply(this);
             AutoScaleDimensions = new SizeF(96F, 96F);
         }
 
@@ -330,6 +225,10 @@ namespace PhoneCast
 
         void RestoreFromTray()
         {
+            foreach(Form child in OwnedForms){
+                if(!child.Modal)continue;
+                if(child.Visible){child.Activate();return;}
+            }
             Show();
             WindowState = FormWindowState.Normal;
             Activate();
@@ -347,8 +246,8 @@ namespace PhoneCast
             tray.Text = ("PhoneCast: " + title).Length > 63 ? "PhoneCast" : "PhoneCast: " + title;
         }
 
-        const string IphoneOnText = "Включить приём iPhone";
-        const string IphoneOffText = "Выключить приём iPhone";
+        const string IphoneOnText = "Включить AirPlay";
+        const string IphoneOffText = "Выключить AirPlay";
 
         void ShowBlackScreenHelp()
         {
@@ -359,10 +258,14 @@ namespace PhoneCast
                 + "показывать себя на чужом экране: телефон сам отдаёт чёрную картинку. Со стороны компьютера это не обойти. "
                 + "Остальные приложения, игры и рабочий стол телефона показываются как обычно.\n\n"
                 + "Если картинки нет нигде:\n"
-                + "• iPhone: приём должен быть включён («Включить приём iPhone»), а на телефоне выбран PhoneCast в «Повторе экрана».\n"
-                + "• Android: на телефоне включена «Отладка по Wi‑Fi», нажата кнопка «Вывод экрана».\n"
-                + "• Телефон и компьютер в одной сети Wi‑Fi, VPN выключен на обоих.\n"
-                + "• В OBS: окно с экраном телефона не свёрнуто (перекрывать его можно).\n\n"
+#if IOS_USB_DEV
+                + "• iPhone: выберите «Wi‑Fi» и откройте «Повтор экрана» → PhoneCast. Для USB нажмите «Показать экран» и подтвердите запуск.\n"
+#else
+                + "• iPhone: приём должен быть включён («Включить AirPlay»), а на телефоне выбран PhoneCast в «Повторе экрана».\n"
+#endif
+                + "• Android: включите отладку по USB или Wi-Fi, выберите тот же способ подключения и нажмите «Запустить трансляцию».\n"
+                + "• Для Wi-Fi подключите оба устройства к одной сети и отключите VPN.\n"
+                + "\n"
                 + "Не помогло — нажмите «Записать лог» и пришлите файл автору.",
                 "Нет картинки или чёрный экран", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
@@ -371,7 +274,11 @@ namespace PhoneCast
         {
             btnRestart.Text = IphoneOnText;
             SetStatus("Приём iPhone выключен",
-                "Нажмите «Включить приём iPhone», и компьютер появится на iPhone в списке «Повтор экрана».", Theme.Text);
+#if IOS_USB_DEV
+                "Включите AirPlay. На iPhone откройте «Повтор экрана» и выберите PhoneCast.", Theme.Text);
+#else
+                "Нажмите «Включить AirPlay», и компьютер появится на iPhone в списке «Повтор экрана».", Theme.Text);
+#endif
         }
 
         void StopUxplay()
@@ -406,7 +313,7 @@ namespace PhoneCast
                 p.Dispose();
             }
             Adb.ShuttingDown = true;
-            if (Scrcpy.Dir != null)
+            if (Scrcpy.Dir != null && Adb.adbUsed)
             {
                 try
                 {
@@ -423,6 +330,7 @@ namespace PhoneCast
 
         void StartUxplay()
         {
+            iphoneSummary.Text=Settings.IphoneSummary();
             StopUxplay();
             uxplayExited = 0;
             device = "";
@@ -508,7 +416,7 @@ namespace PhoneCast
                     if (proc != p) return; // это был намеренный перезапуск или выключение
                     StopUxplay();
                     btnRestart.Text = IphoneOnText;
-                    SetStatus("Приём iPhone остановился", "Нажмите «Включить приём iPhone». Если повторится — «Записать лог».", Theme.Error);
+                    SetStatus("Приём iPhone остановился", "Нажмите «Включить AirPlay». Если повторится — «Записать лог».", Theme.Error);
                 });
             }
             catch { }
@@ -614,7 +522,7 @@ namespace PhoneCast
                 }
                 string codec = m.Groups[1].Value == "h265" ? "HEVC" : "H.264";
                 SetStatus("Идёт трансляция", (device.Length > 0 ? device + " · " : "") + m.Groups[2].Value + "×" + m.Groups[3].Value + " · " + codec
-                    + "\nОкно с картинкой не сворачивайте — OBS перестанет его видеть.", Theme.Success,
+                    , Theme.Success,
                     "идёт трансляция · " + m.Groups[2].Value + "×" + m.Groups[3].Value + " · " + codec);
             }
             else if (line.Contains("Connection closed on socket") || line.Contains("Output window was closed"))
@@ -712,7 +620,7 @@ namespace PhoneCast
                     string target = d.FileName;
                     string uxplay = UxplayPath;
                     await Task.Run(delegate { AppLog.SaveReport(dir, uxplay, target); });
-                    AppLog.Write("лог сохранён");
+                    AppLog.Write("лог сохранён");if(!IsDisposed)Toast("Журнал сохранён");
                     try { Process.Start("explorer.exe", "/select,\"" + target + "\""); }
                     catch (Exception ex) { AppLog.Write("не удалось открыть папку отчёта: " + AppLog.ErrorCode(ex)); }
                 }
@@ -755,43 +663,5 @@ namespace PhoneCast
             }
         }
 
-        // ---------- OBS ----------
-
-        async void AddToObsClicked(Button button, bool android)
-        {
-            AppLog.Write("кнопка: " + button.Text);
-            button.Enabled = false;
-            string oldText = button.Text;
-            button.Text = "Подключаюсь к OBS…";
-            string message;
-            bool ok = false;
-            try
-            {
-                message = android
-                    ? await Task.Run(() => ObsClient.AddSource(ObsAndroidSourceName, ObsAndroidWindow, true))
-                    : await Task.Run(() => ObsClient.AddSource(ObsSourceName, ObsWindow, false));
-                ok = true;
-            }
-            catch (ObsUnavailableException)
-            {
-                message = "Не удалось связаться с OBS.\n\n"
-                    + "Чтобы PhoneCast добавил источник сам (нужно один раз):\n"
-                    + "1. Запустите OBS.\n"
-                    + "2. Сервис → Настройки сервера WebSocket → «Включить сервер WebSocket» → ОК.\n"
-                    + "3. Нажмите кнопку ещё раз.\n\n"
-                    + "Либо вручную: Источники → «+» → Захват окна → окно\n"
-                    + (android
-                        ? "«[scrcpy.exe]: PhoneCast Android» (оно появляется после начала трансляции)."
-                        : "«[uxplay.exe]: Direct3D11 renderer» (оно появляется после подключения iPhone).");
-            }
-            catch (Exception ex)
-            {
-                message = "OBS ответил ошибкой:\n" + ex.Message;
-            }
-            button.Text = oldText;
-            button.Enabled = true;
-            AppLog.Write(ok ? "OBS: источник настроен" : "OBS: не удалось настроить источник");
-            NoticeDialog.Show(this, message, "PhoneCast и OBS", MessageBoxButtons.OK, ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
-        }
     }
 }

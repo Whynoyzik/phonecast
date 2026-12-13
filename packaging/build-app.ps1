@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('release', 'test', 'ios', 'ios-test')]
+    [ValidateSet('release', 'test', 'ios', 'ios-test', 'ios-usb-dev')]
     [string]$Mode = 'test',
     [string]$OutputDirectory,
     [switch]$FrameworkDependent,
@@ -8,6 +8,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
+if ($Mode -eq 'ios-usb-dev' -and !$OutputDirectory) { $OutputDirectory = Join-Path $projectRoot 'build\ios-usb-dev' }
 if (-not $OutputDirectory) { $OutputDirectory = Join-Path $projectRoot 'build' }
 $outputPath = [IO.Path]::GetFullPath($OutputDirectory)
 [void][IO.Directory]::CreateDirectory($outputPath)
@@ -28,6 +29,7 @@ $publish = @(
 )
 if ($Mode -in @('test', 'ios-test')) { $publish += '-p:PhoneCastTestBuild=true' }
 if ($Mode -in @('ios', 'ios-test')) { $publish += '-p:PhoneCastIosOnly=true' }
+if ($Mode -eq 'ios-usb-dev') { $publish += '-p:PhoneCastIosUsbDev=true' }
 if ($NoRestore) { $publish += '--no-restore' }
 
 Push-Location -LiteralPath $projectRoot

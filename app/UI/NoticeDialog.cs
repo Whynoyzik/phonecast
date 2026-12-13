@@ -14,7 +14,7 @@ namespace PhoneCast
         {
             Ui.Dialog(this, title);
             ShowInTaskbar = false;
-            bool ask = buttons == MessageBoxButtons.YesNo;
+            bool ask = buttons==MessageBoxButtons.YesNo || buttons==MessageBoxButtons.YesNoCancel;
             const TextFormatFlags flags = TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix;
             int measured = TextRenderer.MeasureText(message, Font, new Size(ContentWidth - 8, 0), flags).Height + 8;
             int messageHeight = Math.Clamp(measured, 32, 312);
@@ -42,20 +42,16 @@ namespace PhoneCast
 
             int actionTop = Inset + messageHeight + 24;
             int actionRight = Inset + ContentWidth - ActionWidth;
-            Button confirm = new ThemedButton { Text = ask ? "Да" : "ОК", DialogResult = ask ? DialogResult.Yes : DialogResult.OK };
-            confirm.SetBounds(ask ? actionRight - ActionWidth - 8 : actionRight, actionTop, ActionWidth, 32);
-            Theme.Primary(confirm);
-            Controls.Add(confirm);
-            AcceptButton = confirm;
-            if (ask)
-            {
-                Button decline = new ThemedButton { Text = "Нет", DialogResult = DialogResult.No };
-                decline.SetBounds(actionRight, actionTop, ActionWidth, 32);
-                Controls.Add(decline);
-                CancelButton = decline;
+            Button Make(string text,DialogResult result,int index){
+                var b=new ThemedButton{Text=text,DialogResult=result};
+                b.SetBounds(actionRight-index*(ActionWidth+8),actionTop,ActionWidth,36);
+                Controls.Add(b);return b;
             }
-            else CancelButton = confirm;
-
+            bool cancel=buttons==MessageBoxButtons.YesNoCancel||buttons==MessageBoxButtons.OKCancel;
+            var confirm=Make(ask?"Да":"ОК",ask?DialogResult.Yes:DialogResult.OK,(ask?1:0)+(cancel?1:0));
+            Theme.Primary(confirm);AcceptButton=confirm;
+            CancelButton=ask?Make("Нет",DialogResult.No,cancel?1:0):confirm;
+            if(cancel)CancelButton=Make("Отмена",DialogResult.Cancel,0);
             Theme.Apply(this);
             body.BorderStyle = BorderStyle.None;
             body.BackColor = Theme.Background;

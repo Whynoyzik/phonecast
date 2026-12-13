@@ -9,6 +9,24 @@ namespace PhoneCast
         [STAThread]
         static void Main(string[] args)
         {
+#if IOS_USB_DEV
+            if (args.Length == 2 && args[0] == "--ios-presence")
+            {
+                System.IO.File.WriteAllText(args[1], IosUsbPresence.Read() + Environment.NewLine + LibUsbFiles.Inspect());
+                return;
+            }
+            if (args.Length == 1 && (args[0] == "--ios-video-worker" || args[0] == "--ios-gpu-worker"))
+            {
+                Environment.ExitCode = IosUsbOffline.Decode(args[0] == "--ios-gpu-worker");
+                return;
+            }
+            if (args.Length == 2 && args[0] == "--ios-offline")
+            {
+                try { System.IO.File.WriteAllText(args[1], IosUsbOffline.CheckAsync().GetAwaiter().GetResult()); }
+                catch (Exception ex) { System.IO.File.WriteAllText(args[1], ex.GetType().Name); Environment.ExitCode = 1; }
+                return;
+            }
+#endif
             Application.SetHighDpiMode(HighDpiMode.SystemAware);
             // Служебный режим для проверки генератора QR: PhoneCast.exe --qr "текст" файл.png
             if (args.Length == 3 && args[0] == "--qr")

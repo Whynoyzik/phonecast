@@ -1,6 +1,6 @@
 param(
     [ValidateSet('release', 'test', 'ios', 'ios-test', 'ios-usb-dev')]
-    [string]$Mode = 'test',
+    [string]$Mode = 'release',
     [string]$OutputDirectory,
     [switch]$FrameworkDependent,
     [switch]$NoRestore
@@ -27,7 +27,6 @@ $publish = @(
     'publish', (Join-Path $projectRoot 'PhoneCast.csproj'), '-c', 'Release', '-r', 'win-x64',
     '--self-contained', (-not $FrameworkDependent).ToString().ToLowerInvariant(), '-o', $staging
 )
-if ($Mode -in @('test', 'ios-test')) { $publish += '-p:PhoneCastTestBuild=true' }
 if ($Mode -in @('ios', 'ios-test')) { $publish += '-p:PhoneCastIosOnly=true' }
 if ($Mode -eq 'ios-usb-dev') { $publish += '-p:PhoneCastIosUsbDev=true' }
 if ($NoRestore) { $publish += '--no-restore' }

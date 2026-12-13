@@ -2,7 +2,7 @@
 
 Показывайте экран Android, iPhone или iPad на компьютере с Windows 10 или 11 x64. Устанавливать приложение на телефон не требуется.
 
-**[Скачать PhoneCast-0.7.1-test.zip](https://github.com/Whynoyzik/phonecast/releases/download/v0.7.1/PhoneCast-0.7.1-test.zip)** — рекомендуемая сборка с отдельным окном FPS и замером задержки. [PhoneCast-0.7.1.zip](https://github.com/Whynoyzik/phonecast/releases/download/v0.7.1/PhoneCast-0.7.1.zip) — вариант без этих двух инструментов. Оба архива включают .NET.
+**[Скачать PhoneCast-0.7.1.zip](https://github.com/Whynoyzik/phonecast/releases/download/v0.7.1/PhoneCast-0.7.1.zip)** — сборка для Windows x64 с отдельным окном FPS и замером задержки.
 
 ## Быстрый старт
 
@@ -30,10 +30,10 @@ PhoneCast написан на C# 12 и WinForms. Для сборки интер�
 Из корня клона в PowerShell 7:
 
 ```powershell
-.\build.cmd test
+.\build.cmd release
 ```
 
-Исполняемый файл и необходимые библиотеки появятся в `build/`. Команда `test` включает инструменты измерения FPS и задержки. Команда `release` собирает вариант без окна FPS и замера задержки. Режимы `ios` и `ios-test` собирают варианты для iPhone и iPad. Скрипт сохраняет `PhoneCast.ini`, журналы и другие файлы в `build/`.
+Исполняемый файл и библиотеки появятся в `build/`. Окно FPS и замер задержки включены по умолчанию.
 
 Для запуска трансляции в сборке из исходников подготовьте компоненты:
 
@@ -45,11 +45,10 @@ PhoneCast написан на C# 12 и WinForms. Для сборки интер�
 Для упаковки из корня проекта используйте PowerShell 7. В MSYS2 UCRT64 должен быть доступен `bin/objdump.exe` из пакета binutils. Упаковщик помещает ZIP в `dist/`.
 
 ```powershell
-.\packaging\make-package.ps1 -Test
-.\packaging\make-package.ps1 -FrameworkDependent
+.\packaging\make-package.ps1
 ```
 
-Первая команда создаёт рекомендуемый архив 0.7.1 с диагностикой и включает среду .NET. Вторая создаёт архив с суффиксом `-light`, для которого на компьютере нужен [Microsoft .NET Desktop Runtime 8 x64](https://dotnet.microsoft.com/download/dotnet/8.0). Оба варианта включают одинаковые компоненты трансляции. Параметр `-Variant ios` упаковывает вариант для iPhone и iPad.
+Архив содержит приложение, среду .NET и компоненты трансляции.
 
 ## Структура репозитория
 

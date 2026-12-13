@@ -1,7 +1,7 @@
 param(
     [ValidateSet('full', 'ios')]
     [string]$Variant = 'full',
-    [switch]$Test,
+    [switch]$Test, # Compatibility switch. Diagnostics are always included.
     [switch]$FrameworkDependent,
     [switch]$NoRestore,
     [string]$RequestedVersion,
@@ -19,7 +19,6 @@ if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'PhoneCast.csproj must contain
 if ($RequestedVersion -and $RequestedVersion -ne $version) { throw "Requested version differs from $version in PhoneCast.csproj." }
 
 $archiveName = "PhoneCast-$version"
-if ($Test) { $archiveName += '-test' }
 if ($Variant -eq 'ios') { $archiveName += '-iOS' }
 if ($FrameworkDependent) { $archiveName += '-light' }
 $archiveName += '.zip'
@@ -136,7 +135,7 @@ try {
         Copy-OptionalLicense (Join-Path $ucrt 'share\licenses\SDL3\LICENSE.txt') 'SDL-zlib.txt'
     }
 
-    $mode = if ($Variant -eq 'ios') { if ($Test) { 'ios-test' } else { 'ios' } } elseif ($Test) { 'test' } else { 'release' }
+    $mode = if ($Variant -eq 'ios') { 'ios' } else { 'release' }
     $published = Join-Path $stage 'publish'
     & (Join-Path $PSScriptRoot 'build-app.ps1') -Mode $mode -OutputDirectory $published -NoRestore:$NoRestore -FrameworkDependent:$FrameworkDependent
     Get-ChildItem -LiteralPath $published -File |

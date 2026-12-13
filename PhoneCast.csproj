@@ -15,23 +15,20 @@
     <AssemblyName>PhoneCast</AssemblyName>
     <RootNamespace>PhoneCast</RootNamespace>
     <Version>0.7.1</Version>
-    <DefineConstants>$(DefineConstants);IOS_USB_DEV</DefineConstants>
+    <DefineConstants>$(DefineConstants);IOS_USB_DEV;TEST_BUILD</DefineConstants>
     <Product>PhoneCast</Product>
     <AssemblyTitle>PhoneCast</AssemblyTitle>
     <Company>PhoneCast</Company>
     <PathMap Condition="'$(Configuration)' == 'Release'">$(MSBuildProjectDirectory)=/_/PhoneCast</PathMap>
   </PropertyGroup>
 
-  <PropertyGroup Condition="'$(PhoneCastTestBuild)' == 'true'">
-    <DefineConstants>$(DefineConstants);TEST_BUILD</DefineConstants>
-  </PropertyGroup>
 
   <PropertyGroup Condition="'$(PhoneCastIosOnly)' == 'true'">
     <DefineConstants>$(DefineConstants);IOS_ONLY</DefineConstants>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(PhoneCastIosUsbDev)' == 'true'">
-    <DefineConstants>$(DefineConstants);LOCAL_RECEIVER;TEST_BUILD</DefineConstants>
+    <DefineConstants>$(DefineConstants);LOCAL_RECEIVER</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="app/**/*.cs" />
